@@ -40,6 +40,13 @@ public enum RoomPhase {
     }
 
     /**
+     * 이 단계가 다른 단계보다 앞인지, 선언 순서로 가리므로 단계는 시간 순서대로 선언한다
+     */
+    public boolean isBefore(RoomPhase other) {
+        return compareTo(other) < 0;
+    }
+
+    /**
      * 결과를 볼 수 있는 구간이 끝나는 시각
      */
     // 구간 길이를 열지 않고 계산을 연다, 화면이 같은 덧셈을 따로 하면 두 곳이 갈라진다
