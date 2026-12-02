@@ -81,18 +81,18 @@ class RoomStreamIntegrationTest extends IntegrationTestSupport {
                         content().contentTypeCompatibleWith(MediaType.TEXT_EVENT_STREAM))
                 .andReturn();
 
-        // then 2 : 구독만으로는 현황이 오지 않는다, 첫 화면은 방 조회가 이미 줬고 사람 수만 온다
-        String afterFirst = SseBodies.awaitUntil(first, sse -> sse.contains("event:viewers"));
+        // then 2 : 구독하자마자 지금 현황 한 장과 사람 수가 온다
+        String afterFirst = SseBodies.awaitUntil(first,
+                sse -> sse.contains("event:viewers") && sse.contains("\"phase\""));
         assertThat(afterFirst)
-                .contains("event:viewers")
                 .contains("\"viewerCount\":1")
-                .doesNotContain("\"phase\"");
+                .containsOnlyOnce("\"phase\"");
 
         // when : 방에 사건이 생겨 현황이 나간다
         roomStreamService.refresh(liveAuctionId);
 
-        // then 3 : 집계 둘이 현황에 실린다, 한 사람이 두 번 넣었으므로 건수와 사람 수가 다르다
-        String afterRefresh = SseBodies.awaitUntil(first, sse -> sse.contains("\"phase\""));
+        // then 3 : 현황이 한 장 더 흘러 들어간다. 집계 둘이 실리고, 한 사람이 두 번 넣었으므로 건수와 사람 수가 다르다
+        String afterRefresh = SseBodies.awaitUntil(first, sse -> countPhases(sse) >= 2);
         assertThat(afterRefresh)
                 .contains("\"auctionId\":" + liveAuctionId)
                 .contains("\"phase\":\"LIVE\"")
@@ -223,9 +223,9 @@ class RoomStreamIntegrationTest extends IntegrationTestSupport {
         MvcResult first = subscribe(liveAuctionId).andExpect(request().asyncStarted()).andReturn();
         MvcResult second = subscribe(liveAuctionId).andExpect(request().asyncStarted()).andReturn();
 
-        // 첫 사람은 자기 입장과 두 번째 입장으로 둘, 두 번째 사람은 자기 입장으로 하나를 받는다
-        int sentToFirst = awaitStateCount(first, 2);
-        int sentToSecond = awaitStateCount(second, 1);
+        // 첫 사람은 첫 현황과 자기 입장·두 번째 입장 사람 수로 셋, 두 번째 사람은 첫 현황과 자기 입장으로 둘을 받는다
+        int sentToFirst = awaitStateCount(first, 3);
+        int sentToSecond = awaitStateCount(second, 2);
 
         // when : 서버가 방을 끊는다, 한 명이 끝날 때마다 해제 콜백이 돌아온다
         roomChannel.closeRoom(liveAuctionId);
@@ -254,9 +254,9 @@ class RoomStreamIntegrationTest extends IntegrationTestSupport {
         subscribeAs(liveAuctionId, sessionToken).andExpect(status().isOk());
 
         // then : 연결은 둘인데 사람은 하나다, 두 번째 창이 열려도 접속자 수가 늘지 않는다
-        // 두 입장이 각각 한 번씩 내보내므로 둘 다 닿기를 기다려야 아래 단정이 공허해지지 않는다
-        assertThat(awaitStateCount(first, 2))
-                .isEqualTo(2);
+        // 첫 현황 하나와 두 입장의 사람 수 둘이 나가므로 셋 다 닿기를 기다려야 아래 단정이 공허해지지 않는다
+        assertThat(awaitStateCount(first, 3))
+                .isEqualTo(3);
         assertThat(SseBodies.read(first))
                 .contains("\"viewerCount\":1")
                 .doesNotContain("\"viewerCount\":2");
@@ -278,92 +278,56 @@ class RoomStreamIntegrationTest extends IntegrationTestSupport {
     // ================= 요청 ====================
     // 부를 때마다 다른 사람이 붙는다, UserSeeder 가 호출마다 새 회원을 만들기 때문이다
     @Test
-    @DisplayName("나가는 이벤트에 재연결 표시가 붙는다")
-    void eventsCarryReconnectId() throws Exception {
-        // given
-        long liveAuctionId = liveRoomWithTopBid("김민현", 12_500_000L);
-
-        // when
-        MvcResult first = subscribe(liveAuctionId).andReturn();
-
-        // then : 처음 붙은 화면에 나가는 것은 사람 수뿐이다, 여기에 표시가 없으면 브라우저가 다시 붙을 때 헤더를 안 보낸다
-        String body = SseBodies.awaitUntil(first, sse -> sse.contains("event:viewers"));
-        assertThat(body).contains("id:");
-    }
-
-    @Test
     @DisplayName("연결마다 재연결 간격을 한 번 내려준다")
     void streamAdvertisesReconnectDelayOnce() throws Exception {
         // given
         long liveAuctionId = liveRoomWithTopBid("김민현", 12_500_000L);
 
-        // when : 사람 수 하나와 현황 하나가 잇달아 나가는 상태를 만든다
+        // when : 첫 현황, 사람 수, 사건 현황이 잇달아 나가는 상태를 만든다
         MvcResult first = subscribe(liveAuctionId).andReturn();
         roomStreamService.refresh(liveAuctionId);
 
-        // then : 브라우저 기본값 3초를 그대로 두면 회복 기준을 못 지키므로 서버가 정해 내려준다
-        String body = SseBodies.awaitUntil(first, sse -> sse.contains("\"phase\""));
+        // then : 다시 걸기 간격을 서버가 정해 첫 이벤트에 한 번 싣는다
+        String body = SseBodies.awaitUntil(first, sse -> countPhases(sse) >= 2);
         assertThat(body)
                 .contains("retry:500")
                 .containsOnlyOnce("retry:");
     }
 
     @Test
-    @DisplayName("다시 붙은 구독은 마지막 현황을 그 자리에서 받는다")
-    void reconnectedSubscriptionCatchesUp() throws Exception {
-        // given : 먼저 붙은 사람에게 현황이 한 번 나가야 채널이 그것을 들고 있다
+    @DisplayName("구독하기 전에 커밋된 입찰이 구독의 첫 현황에 실린다")
+    void stateCommittedBeforeSubscribingIsTheFirstState() throws Exception {
+        // given : 보는 사람이 없을 때 입찰이 커밋된 방이다, 방송이 나갈 곳이 없어 아무에게도 가지 않았다
+        // 방 조회와 구독 사이에 들어온 입찰, 혼잡을 받다 자리를 얻기 직전의 입찰이 이 경우다
         long liveAuctionId = liveRoomWithTopBid("김민현", 12_500_000L);
-        MvcResult first = subscribe(liveAuctionId).andReturn();
-        roomStreamService.refresh(liveAuctionId);
-        SseBodies.awaitUntil(first, sse -> sse.contains("\"phase\""));
 
         // when
-        MvcResult reconnected = subscribeReconnecting(liveAuctionId).andReturn();
+        MvcResult opened = subscribe(liveAuctionId).andReturn();
 
-        // then
-        String body = SseBodies.awaitUntil(reconnected, sse -> sse.contains("\"phase\""));
+        // then : 다음 사건을 기다리지 않고 그 입찰이 실린 현황을 받는다
+        String body = SseBodies.awaitUntil(opened, sse -> sse.contains("\"phase\""));
         assertThat(body).contains("\"currentPrice\":12500000");
     }
 
     @Test
-    @DisplayName("처음 붙은 구독은 이미 방송이 나간 방에서도 현황을 받지 않는다")
-    void firstSubscriptionDoesNotCatchUp() throws Exception {
-        // given : 채널이 마지막 현황을 들고 있는 상태
+    @DisplayName("방송이 나간 방에 새로 붙은 구독도 지금 현황을 받는다")
+    void laterSubscriberAlsoReceivesCurrentState() throws Exception {
+        // given : 먼저 붙은 사람에게 현황이 한 번 더 나간 방
         long liveAuctionId = liveRoomWithTopBid("김민현", 12_500_000L);
         MvcResult first = subscribe(liveAuctionId).andReturn();
         roomStreamService.refresh(liveAuctionId);
-        SseBodies.awaitUntil(first, sse -> sse.contains("\"phase\""));
+        SseBodies.awaitUntil(first, sse -> countPhases(sse) >= 2);
 
-        // when : 두 번째 사람이 처음 들어온다
+        // when : 두 번째 사람이 들어온다, 처음 들어오든 끊겼다 다시 붙든 같은 길이다
         MvcResult second = subscribe(liveAuctionId).andReturn();
 
-        // then : 첫 화면은 방 조회가 주므로 여기서 또 오면 같은 것을 두 번 그린다
-        String body = SseBodies.awaitUntil(second, sse -> sse.contains("event:viewers"));
-        assertThat(body).doesNotContain("\"phase\"");
-    }
-
-    @Test
-    @DisplayName("현황이 한 번도 안 나간 방에 다시 붙어도 조용하다")
-    void reconnectingToSilentRoomSendsNoState() throws Exception {
-        // given
-        long liveAuctionId = liveRoomWithTopBid("김민현", 12_500_000L);
-
-        // when
-        MvcResult reconnected = subscribeReconnecting(liveAuctionId).andReturn();
-
         // then
-        String body = SseBodies.awaitUntil(reconnected, sse -> sse.contains("event:viewers"));
-        assertThat(body).doesNotContain("\"phase\"");
+        String body = SseBodies.awaitUntil(second, sse -> sse.contains("\"phase\""));
+        assertThat(body).contains("\"currentPrice\":12500000");
     }
 
     private ResultActions subscribe(long auctionId) throws Exception {
         return subscribeAs(auctionId, loginAs(users.user("한구경", Role.DEALER)));
-    }
-
-    private ResultActions subscribeReconnecting(long auctionId) throws Exception {
-        return mockMvc.perform(get("/api/auctions/{auctionId}/room/stream", auctionId)
-                .cookie(new Cookie(SessionCookieFactory.COOKIE_NAME, loginAs(users.user("한구경", Role.DEALER))))
-                .header("Last-Event-ID", "room"));
     }
 
     // 한 사람이 창을 여럿 여는 것을 흉내내려면 세션을 밖에서 정할 수 있어야 한다
@@ -391,6 +355,11 @@ class RoomStreamIntegrationTest extends IntegrationTestSupport {
 
     private static int countStates(String sse) {
         return sse.split("data:", -1).length - 1;
+    }
+
+    // 현황만 센다, 사람 수는 phase 를 싣지 않는다
+    private static int countPhases(String sse) {
+        return sse.split("\"phase\"", -1).length - 1;
     }
 
     // 응답이 끝났는지 확인하는 대기다, 상한을 안 주면 spring-test 가 연결 만료 시간만큼 기다린다

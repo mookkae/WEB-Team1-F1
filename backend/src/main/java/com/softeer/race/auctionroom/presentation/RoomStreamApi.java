@@ -17,8 +17,8 @@ public interface RoomStreamApi {
 
     @Operation(summary = "경매방 현황 실시간 구독",
             description = "연결을 열어 둔 채로 방 현황이 바뀔 때마다 현재 상태 전체를 내려줍니다. "
-                    + "처음 연결하면 사람 수만 오고 첫 현황은 방 조회가 줍니다. 끊겼다 브라우저가 다시 붙으면 "
-                    + "그 자리에서 마지막 현황을 한 번 받아 화면이 곧바로 실제와 맞습니다. "
+                    + "연결할 때마다(처음이든 끊겼다 다시 붙었든) 그 순간의 현황을 먼저 한 번 받고, "
+                    + "그 뒤의 변화는 최신 값이 반드시 옵니다(느리면 중간 값은 건너뜁니다). 방 조회와 구독 사이에 바뀐 값도 이 첫 현황에 담깁니다. "
                     + "이후에는 사람이 드나들거나 입찰이 성립할 때마다 옵니다. "
                     + "변경분이 아니라 매번 전체라 한 건을 놓쳐도 다음 전송이 덮습니다. "
                     + "보는 사람을 가리지 않아 내 입찰 표시도 낙찰자 본인 여부도 없습니다. 마스킹된 이름을 "
@@ -39,9 +39,6 @@ public interface RoomStreamApi {
                     + "첫째는 기다렸다 다시 열면 되고 나머지 둘은 결과 요약 API로 가야 합니다.")
     ResponseEntity<SseEmitter> stream(
             @Parameter(description = "경매 식별자", example = "1") long auctionId,
-
-            // 브라우저가 스스로 붙이는 값이라 화면 코드가 넣을 것이 없다
-            @Parameter(hidden = true) String lastEventId,
 
             // 값을 쓰지 않고 로그인 요구를 선언하는 파라미터다, 요청에 실리지 않으므로 문서에서 감춘다
             @Parameter(hidden = true) AuthenticatedUser authenticatedUser);
