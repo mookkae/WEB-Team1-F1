@@ -157,6 +157,26 @@ class RoomCleanupIntegrationTest extends IntegrationTestSupport {
     }
 
     @Test
+    @DisplayName("시나리오 5-1 : 방송이 끊긴 구독을 걷어내도 남은 구독이 다음 청소에서 줄어든 접속자 수를 받는다")
+    void broadcastDiscardIsFollowedByViewerCount() {
+        // given : 두 사람이 있고, 둘 다 2명을 받은 상태에서 한쪽이 알리지 않고 사라진다
+        long auctionId = liveRoom();
+        subscribe(auctionId, alive);
+        subscribe(auctionId, gone);
+        roomChannel.broadcast(auctionId, roomChannel.readViewerCount(auctionId));
+        gone.disconnect();
+
+        // when : 입찰 같은 사건이 방송을 내보내다 끊긴 구독을 걷어내고, 그 뒤에 청소가 돈다
+        roomStreamService.refresh(auctionId);
+        roomStreamService.sweepClosedSubscriptions();
+
+        // then : 끊긴 연결이 내는 해제 콜백은 이미 빠진 구독이라 아무것도 보내지 않는다, 청소가 맞춰 줘야 한다
+        roomStreamService.unsubscribe(auctionId, gone);
+        assertThat(roomChannel.viewerCount(auctionId)).isEqualTo(1);
+        assertThat(alive.lastViewerCount()).isEqualTo(1);
+    }
+
+    @Test
     @DisplayName("시나리오 6 : 결과 구간까지 지난 방은 남은 연결을 서버가 끊는다")
     void closedRoomConnectionsAreCutByServer() {
         // given : 진행 중일 때 둘이 들어와 있다

@@ -28,6 +28,9 @@ public class InMemoryRoomChannel implements RoomChannel {
     // 뒤늦게 붙은 구독에게 줄 마지막 현황이다, 사람 수는 붙는 순간 새로 방송되므로 담지 않는다
     private final Map<Long, RoomState> lastStateByRoom = new ConcurrentHashMap<>();
 
+    // 방송이 끊긴 구독을 걷어낸 방, 그 방송은 줄기 전 사람 수를 실어 청소가 다시 보낸다
+    private final Set<Long> discardedByBroadcast = ConcurrentHashMap.newKeySet();
+
     @Override
     public void subscribe(long auctionId, RoomSubscription subscription) {
         // 집합을 얻는 것과 더하는 것을 한 번에
@@ -108,8 +111,11 @@ public class InMemoryRoomChannel implements RoomChannel {
         }
 
         // 걷어내기는 정리 작업이라 다시 전송하지 않는다, 전송이 제거를 부르고 제거가 다시 전송을 부르면 재귀가 된다
-        // 이미 닫힌 구독의 주인은 방을 떠났으므로 줄어든 사람 수는 다음 사건에서 맞춰진다
-        discard(auctionId, closed);
+        // 걷어낸 방을 남겨 두면 다음 청소가 줄어든 수를 보낸다, 안 그러면 조용한 방에 낡은 수가 남는다
+        if (!closed.isEmpty()) {
+            discard(auctionId, closed);
+            discardedByBroadcast.add(auctionId);
+        }
     }
 
     @Override
@@ -135,6 +141,13 @@ public class InMemoryRoomChannel implements RoomChannel {
     @Override
     public Set<Long> sweepClosed() {
         Set<Long> sweptRooms = new HashSet<>();
+
+        // 꺼내면서 지워야 그사이 걷어낸 방을 잃지 않는다
+        for (Long auctionId : discardedByBroadcast) {
+            if (discardedByBroadcast.remove(auctionId)) {
+                sweptRooms.add(auctionId);
+            }
+        }
 
         subscriptionsByRoom.forEach((auctionId, subscriptions) -> {
             Set<RoomSubscription> closed = new HashSet<>();
