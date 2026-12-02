@@ -9,21 +9,27 @@ import org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor;
 @Configuration
 public class AuctionListBroadcastConfig {
 
-    // 느린 구독 하나가 일꾼 하나를 붙잡는다. 이 수보다 동시에 느린 사람이 많아지면 남은 구독의 갱신이 성겨진다
+    // 평소 일꾼 수, 막힌 구독이 없으면 이것으로 충분하다
+    @Value("${race.list.broadcast-core-workers}")
+    private int coreWorkers;
+
+    // 경매방과 같은 이유
     @Value("${race.list.broadcast-workers}")
-    private int workers;
+    private int maxWorkers;
+
+    // 막힌 구독이 풀리면 늘어난 일꾼을 걷는다
+    private static final int IDLE_WORKER_SECONDS = 60;
 
     @Bean
     public ThreadPoolTaskExecutor auctionListBroadcastExecutor() {
         ThreadPoolTaskExecutor executor = new ThreadPoolTaskExecutor();
 
-        // 큐가 사실상 안 차서 maxPoolSize 에는 닿지 않는다, 동시에 도는 수는 이 값이다
-        executor.setCorePoolSize(workers);
-        executor.setMaxPoolSize(workers);
+        executor.setCorePoolSize(coreWorkers);
+        executor.setMaxPoolSize(maxWorkers);
+        executor.setKeepAliveSeconds(IDLE_WORKER_SECONDS);
 
-        // 기본값과 같은 값이지만 적어 둔다, 여기를 유계로 바꾸면 포화 때 거절이 나고
-        // 그 폴백이 입찰을 처리한 요청 스레드에서 배달을 돌려 이 이슈가 부하에서만 되살아난다
-        executor.setQueueCapacity(Integer.MAX_VALUE);
+        // RoomBroadcastConfig 와 같은 이유
+        executor.setQueueCapacity(0);
         executor.setThreadNamePrefix("list-broadcast-");
 
         // 종료는 기본 동작에 맡긴다, 컨텍스트가 닫히면 새 작업을 거부하고 돌던 작업만 끝낸 뒤 내려간다
