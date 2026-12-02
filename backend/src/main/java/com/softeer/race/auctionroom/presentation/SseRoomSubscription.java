@@ -24,10 +24,6 @@ class SseRoomSubscription implements RoomSubscription {
     // 화면이 이 이름으로 리스너를 나눠 단다
     private static final String VIEWERS_EVENT = "viewers";
 
-    // 브라우저가 다시 붙을 때 Last-Event-ID 로 되돌려 주는 값이다, 우리는 있고 없고만 보고 값은 읽지 않는다
-    // 숫자를 쓰지 않는다, 나중에 누가 순번을 싣기로 하면 브라우저에 남아 있던 옛 값이 유효한 순번으로 읽힌다
-    private static final String RECONNECT_MARK = "room";
-
     // 브라우저 기본값이 3초라 그대로 두면 #123 의 회복 기준을 못 지킨다, 실측 왕복 0.2초를 더해 0.7초가 된다
     private static final long RECONNECT_DELAY_MILLIS = 500L;
 
@@ -147,9 +143,9 @@ class SseRoomSubscription implements RoomSubscription {
         }
     }
 
-    // 재연결 간격은 연결에 처음 나가는 한 건에만 싣는다, 구독 직후 사람 수가 반드시 나가므로 늘 실린다
+    // 간격은 연결의 첫 이벤트에만 싣는다, 구독 직후 사람 수가 반드시 나가 늘 실린다
     private SseEmitter.SseEventBuilder event() {
-        SseEmitter.SseEventBuilder builder = SseEmitter.event().id(RECONNECT_MARK);
+        SseEmitter.SseEventBuilder builder = SseEmitter.event();
 
         if (!retryAdvertised) {
             retryAdvertised = true;

@@ -108,7 +108,8 @@ class RoomStreamPoolIntegrationTest extends IntegrationTestSupport {
         // when : 풀보다 많은 사람이 실제 연결을 열고 등록까지 끝난다
         openStreams(auctionId);
 
-        // then : 구독은 보낼 것이 없는 동안 아무 커넥션도 쥐고 있지 않다
+        // then : 등록 직후 첫 현황을 읽는 동안만 잠깐 쥐고, 열려 있는 동안은 아무 커넥션도 쥐지 않는다
+        awaitConnectionsReleased();
         // 연결 수를 따라 늘어나면 요청 하나 단위로 쓰고 돌려줄 자원을 수십 분 붙잡는 것이다
         assertThat(dataSource.getHikariPoolMXBean().getActiveConnections()).isZero();
     }

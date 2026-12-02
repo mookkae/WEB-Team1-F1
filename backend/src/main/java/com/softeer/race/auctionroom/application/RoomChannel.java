@@ -43,11 +43,6 @@ public interface RoomChannel {
     void broadcast(long auctionId, RoomMessage message);
 
     /**
-     * 방의 마지막 현황을 구독 하나에만 보낸다, 아직 나간 현황이 없으면 보내지 않는다
-     */
-    void catchUp(long auctionId, RoomSubscription subscription);
-
-    /**
      * 닫힌 구독을 걷어내고, 사람 수가 줄어든 방을 돌려준다(방송이 걷어낸 방 포함)
      */
     Set<Long> sweepClosed();
