@@ -84,8 +84,19 @@ race:
     # 마감 방송이 유실된 방을 끊는다, 정상 경로는 방송 직후에 끊으므로 여기까지 오지 않는다
     # 부하가 이 값을 안 가른다, 방 200개에서 1초와 30초 사이 입찰 응답이 회차 흔들림 안이었다
     ended-room-close-interval-seconds: 5
-    broadcast-workers: 32
+    # 평소 일꾼 수, 진행 방 하나(약 30명) 방송을 새 일꾼 없이 받는다
+    broadcast-core-workers: 32
+    # 일꾼 상한, 피크 동시 접속 약 285명 기준
+    broadcast-workers: 300
   list:
-    # 느린 구독 하나가 일꾼 하나를 붙잡는다. 안 읽는 구독 10에서 일꾼 2와 8과 32의 차이가
-    # 관찰되지 않아 경매방과 같은 값으로 둔다, 갈리는 지점이 보이면 그때 조정한다
-    broadcast-workers: 32
+    # 경매방과 같은 이유
+    broadcast-core-workers: 32
+    broadcast-workers: 300
+server:
+  tomcat:
+    # 막힌 소켓 쓰기의 시한이기도 하다
+    # 늘리면 종료가 배포 유예 20초를 넘고, 3초 아래면 패킷 두 번 잃은 요청이 끊긴다
+    # 업로드는 S3 로 바로 가서 요청 본문이 작다
+    connection-timeout: 5s
+    # 따로 두지 않으면 연결 타임아웃을 따라 5초가 된다, 유휴 연결 재사용은 지금처럼 60초로 둔다
+    keep-alive-timeout: 60s

@@ -42,8 +42,14 @@ race:
   room:
     heartbeat-interval-seconds: 60
     ended-room-close-interval-seconds: 5
-    broadcast-workers: 32
+    broadcast-core-workers: 32
+    broadcast-workers: 300
   list:
-    # 느린 구독 하나가 일꾼 하나를 붙잡는다. 안 읽는 구독 10에서 일꾼 2와 8과 32의 차이가
-    # 관찰되지 않아 경매방과 같은 값으로 둔다, 갈리는 지점이 보이면 그때 조정한다
-    broadcast-workers: 32
+    # 운영 설정과 같게 둔다
+    broadcast-core-workers: 32
+    broadcast-workers: 300
+# 운영 설정과 같게 둔다
+server:
+  tomcat:
+    connection-timeout: 5s
+    keep-alive-timeout: 60s
