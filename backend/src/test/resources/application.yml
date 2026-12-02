@@ -40,7 +40,7 @@ race:
   scheduling:
     enabled: false
   room:
-    heartbeat-interval-seconds: 60
+    heartbeat-interval-seconds: 1
     ended-room-close-interval-seconds: 5
     broadcast-core-workers: 32
     broadcast-workers: 300

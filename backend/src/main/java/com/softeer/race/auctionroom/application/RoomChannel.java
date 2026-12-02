@@ -48,7 +48,7 @@ public interface RoomChannel {
     void catchUp(long auctionId, RoomSubscription subscription);
 
     /**
-     * 모든 방을 찔러 보고 닫힌 구독을 걷어낸다, 실제로 걷어낸 방의 식별자를 돌려준다
+     * 닫힌 구독을 걷어내고, 사람 수가 줄어든 방을 돌려준다(방송이 걷어낸 방 포함)
      */
     Set<Long> sweepClosed();
 
