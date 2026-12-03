@@ -290,7 +290,7 @@ class RoomStreamIntegrationTest extends IntegrationTestSupport {
         // then : 다시 걸기 간격을 서버가 정해 첫 이벤트에 한 번 싣는다
         String body = SseBodies.awaitUntil(first, sse -> countPhases(sse) >= 2);
         assertThat(body)
-                .contains("retry:500")
+                .contains("retry:1500")
                 .containsOnlyOnce("retry:");
     }
 

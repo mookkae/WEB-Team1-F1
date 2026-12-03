@@ -6,6 +6,7 @@ import com.softeer.race.auctionroom.application.RoomSubscription;
 import com.softeer.race.auctionroom.application.ViewerCount;
 import com.softeer.race.auctionroom.presentation.response.RoomStateResponse;
 import com.softeer.race.auctionroom.presentation.response.ViewerCountResponse;
+import com.softeer.race.common.presentation.StreamAdmission;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.MediaType;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
@@ -23,9 +24,6 @@ class SseRoomSubscription implements RoomSubscription {
 
     // 화면이 이 이름으로 리스너를 나눠 단다
     private static final String VIEWERS_EVENT = "viewers";
-
-    // 브라우저 기본값이 3초라 그대로 두면 #123 의 회복 기준을 못 지킨다, 실측 왕복 0.2초를 더해 0.7초가 된다
-    private static final long RECONNECT_DELAY_MILLIS = 500L;
 
     private final long auctionId;
     private final long viewerId;
@@ -149,7 +147,7 @@ class SseRoomSubscription implements RoomSubscription {
 
         if (!retryAdvertised) {
             retryAdvertised = true;
-            builder.reconnectTime(RECONNECT_DELAY_MILLIS);
+            builder.reconnectTime(StreamAdmission.RECONNECT_MILLIS);
         }
 
         return builder;
