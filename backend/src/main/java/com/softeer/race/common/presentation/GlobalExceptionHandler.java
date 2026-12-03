@@ -7,10 +7,9 @@ import com.softeer.race.common.presentation.dto.response.ValidationErrorResponse
 import java.util.List;
 import java.util.Objects;
 import java.util.stream.Stream;
+import lombok.extern.slf4j.Slf4j;
 import org.jspecify.annotations.NullMarked;
 import org.jspecify.annotations.Nullable;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatusCode;
 import org.springframework.http.ProblemDetail;
@@ -35,11 +34,10 @@ import org.springframework.web.servlet.mvc.method.annotation.ResponseEntityExcep
 // 응답은 handleExceptionInternal을 거친다, 응답이 이미 커밋된 경우를 처리하고
 // jakarta.servlet.error.exception 속성을 세팅해 서블릿 오류 처리 계층이 예외를 볼 수 있게 해준다
 // @NullMarked는 재정의하는 스프링 메서드의 파라미터 널 계약을 맞추기 위한 것이다
+@Slf4j
 @NullMarked
 @RestControllerAdvice
 public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
-
-    private static final Logger log = LoggerFactory.getLogger(GlobalExceptionHandler.class);
 
     private static final String CODE = "code";
     private static final String ERRORS = "errors";
