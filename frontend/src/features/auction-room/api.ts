@@ -56,6 +56,7 @@ export function subscribeRoomStream(
   onState: (state: RoomStreamState) => void,
   onViewers: (viewers: RoomViewerCount) => void,
   onClosed?: () => void,
+  onBusy?: () => void,
 ): () => void {
   const baseURL = axiosInstance.defaults.baseURL ?? ''
   const source = new EventSource(`${baseURL}/api/auctions/${auctionId}/room/stream`, {
@@ -70,7 +71,12 @@ export function subscribeRoomStream(
     onViewers(JSON.parse(event.data) as RoomViewerCount)
   })
 
-  // 끊기면 EventSource 가 스스로 다시 붙는다. 다만 재연결 응답이 2xx 가 아니면 표준대로 재시도를
+  // 자리가 다 찼다, EventSource 가 실려 온 간격 뒤 스스로 다시 건다
+  source.addEventListener('busy', () => {
+    onBusy?.()
+  })
+
+  // 끊기면 EventSource 가 스스로 다시 붙는다. 다만 재연결 응답이 200 이 아니면 표준대로 재시도를
   // 포기하고 CLOSED 로 남으므로, 그때만 알린다. 방이 닫혀 서버가 끊은 경우가 여기로 온다
   source.onerror = () => {
     if (source.readyState === EventSource.CLOSED) onClosed?.()
