@@ -40,6 +40,16 @@ class RoomPhaseTest {
                 .containsExactly("NOT_OPEN", "WAITING", "LIVE", "RESULT", "CLOSED");
     }
 
+    // 현황 순서를 가릴 때 쓰는 판정이다
+    @Test
+    @DisplayName("단계의 앞뒤는 시각이 흐르는 순서와 같다")
+    void phaseOrderFollowsTime() {
+        assertThat(WAITING.isBefore(LIVE)).isTrue();
+        assertThat(LIVE.isBefore(RESULT)).isTrue();
+        assertThat(RESULT.isBefore(LIVE)).isFalse();
+        assertThat(LIVE.isBefore(LIVE)).isFalse();
+    }
+
     @Test
     @DisplayName("입장 거절 사유는 아직 열리지 않음과 이미 끝남으로 갈린다")
     void entryRejectionSplitsByReason() {

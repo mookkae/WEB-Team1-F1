@@ -28,10 +28,19 @@ public record RoomState(
      */
     // 현재가는 락 안에서 더 높은 금액만 받아 단조 증가하므로, 낮은 값을 든 현황이 더 이른 시점을 읽은 것이다
     // 같은 값은 통과시킨다, 호가창과 집계와 단계도 함께 실려 나가 막으면 그것들이 안 갱신된다
-    // 같은 값 둘의 순서는 가리지 못한다, 단계나 연장된 마감이 되돌아가는 것이 그 틈으로 지나갈 수 있다
+    // 다만 같은 값에서 단계가 앞이면 낡았다, 같은 경매에서 단계는 앞으로만 간다(연장은 진행 중에만)
+    // 같은 값·같은 단계면 못 가려, 연장된 마감이 되돌아갈 수 있다
     @Override
     public boolean isStalerThan(RoomMessage sent) {
-        return sent instanceof RoomState broadcasted && currentPrice < broadcasted.currentPrice();
+        if (!(sent instanceof RoomState broadcasted)) {
+            return false;
+        }
+
+        if (currentPrice != broadcasted.currentPrice()) {
+            return currentPrice < broadcasted.currentPrice();
+        }
+
+        return phase.isBefore(broadcasted.phase());
     }
 
     /**
