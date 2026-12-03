@@ -206,6 +206,7 @@ export function AuctionsPage() {
     loadMoreError,
     loadMore,
     reload,
+    streamBusy,
   } = useAuctionList({
     scope,
     filter: listGroup,
@@ -241,6 +242,12 @@ export function AuctionsPage() {
         <h1 className="text-3xl font-semibold md:text-4xl">
           경매 목록
         </h1>
+        {/* 실시간만 쉬는 동안이다, 목록은 혼잡마다 다시 읽는다 */}
+        {streamBusy && (
+          <p role="status" className="mt-3 rounded-md bg-muted px-4 py-3 text-sm text-muted-foreground">
+            보는 사람이 많아 실시간 갱신을 잠시 쉬어요. 자리가 나면 자동으로 다시 이어집니다.
+          </p>
+        )}
       </header>
 
       {/* 조건은 목록 옆에 세워 둔다. 좁은 화면에서는 붙일 자리가 없어 목록 위로 접힌다. */}
