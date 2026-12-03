@@ -80,7 +80,7 @@ public class AuctionListStreamController implements AuctionListStreamApi {
             throw e;
         }
 
-        subscriber.flushHeaders();
+        subscriber.announceReady();
 
         return ResponseEntity.ok(emitter);
     }

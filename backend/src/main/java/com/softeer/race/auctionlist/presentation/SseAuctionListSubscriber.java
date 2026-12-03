@@ -4,11 +4,13 @@ import com.softeer.race.auctionlist.application.AuctionListSubscriber;
 import com.softeer.race.auctionlist.application.dto.AuctionCardInfo;
 import com.softeer.race.auctionlist.presentation.response.AuctionCardResponse;
 import com.softeer.race.auctionlist.presentation.response.AudienceResponse;
+import com.softeer.race.common.presentation.StreamAdmission;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.MediaType;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
 import java.io.IOException;
+import java.util.Map;
 import java.util.concurrent.Executor;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -17,6 +19,8 @@ import java.util.concurrent.atomic.AtomicBoolean;
 // equals 를 정의하지 않는다, 연결 하나에 객체 하나라 객체 자체가 식별자다
 @Slf4j
 class SseAuctionListSubscriber implements AuctionListSubscriber {
+
+    private static final String READY_EVENT = "ready";
 
     private final SseEmitter emitter;
 
@@ -43,10 +47,10 @@ class SseAuctionListSubscriber implements AuctionListSubscriber {
         this.workers = workers;
     }
 
-    // 톰캣이 첫 쓰기까지 응답 헤더를 붙잡아, 아무것도 안 보내면 EventSource 가 onopen 을 못 쏜다
-    // 연결 확인과 같은 주석 한 줄이라 같은 칸을 쓴다
-    void flushHeaders() {
-        ping();
+    // 화면은 이것을 받고 목록을 다시 읽어 등록 전 변화까지 맞춘다, 응답 헤더도 이 첫 쓰기에 나간다
+    void announceReady() {
+        mailbox.requestReady();
+        startDrain();
     }
 
     @Override
@@ -112,6 +116,10 @@ class SseAuctionListSubscriber implements AuctionListSubscriber {
         boolean more = true;
 
         while (more) {
+            if (mailbox.drainReady()) {
+                ready();
+            }
+
             for (AuctionListMessage message : mailbox.drainMessages()) {
                 write(message);
             }
@@ -157,6 +165,23 @@ class SseAuctionListSubscriber implements AuctionListSubscriber {
 
     void onEnded(Runnable onEnded) {
         this.onEnded = onEnded;
+    }
+
+    // 데이터가 비면 EventSource 가 이벤트를 넘기지 않는다
+    private void ready() {
+        if (!alive) {
+            return;
+        }
+
+        try {
+            emitter.send(SseEmitter.event()
+                    .name(READY_EVENT)
+                    .reconnectTime(StreamAdmission.RECONNECT_MILLIS)
+                    .data(Map.of(), MediaType.APPLICATION_JSON));
+        } catch (IOException | IllegalStateException e) {
+            log.debug("목록 스트림 준비 알림 실패", e);
+            alive = false;
+        }
     }
 
     // 데이터가 아니라 SSE 주석 한 줄이다, 화면은 무시하고 우리는 연결이 살아 있는지만 확인한다

@@ -20,6 +20,8 @@ class AuctionListMailbox {
     // 내보낸 것을 통째로 들면 구독 하나가 30분 동안 본 경매마다 카드 한 벌을 쥔다, 그래서 표식만 남긴다
     private final Map<Key, Long> sentMarks = new HashMap<>();
 
+    private boolean readyRequested;
+
     private boolean pingRequested;
 
     // 끝내기도 줄을 선다, 마지막 카드를 내보낸 직후에 끝내야 그것이 사라지지 않는다
@@ -101,6 +103,29 @@ class AuctionListMailbox {
         }
     }
 
+    void requestReady() {
+        lock.lock();
+
+        try {
+            readyRequested = true;
+        } finally {
+            lock.unlock();
+        }
+    }
+
+    boolean drainReady() {
+        lock.lock();
+
+        try {
+            boolean requested = readyRequested;
+            readyRequested = false;
+
+            return requested;
+        } finally {
+            lock.unlock();
+        }
+    }
+
     // 카드와 같은 일꾼을 타야 한다
     void requestPing() {
         lock.lock();
@@ -149,7 +174,7 @@ class AuctionListMailbox {
     }
 
     private boolean isEmpty() {
-        return pending.isEmpty() && !pingRequested && !closeRequested;
+        return pending.isEmpty() && !readyRequested && !pingRequested && !closeRequested;
     }
 
     // 밀려 있는 것이 있으면 그것이 기준이고, 없으면 마지막으로 내보낸 표식이 기준이다
