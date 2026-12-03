@@ -56,21 +56,24 @@ interface AudiencePayload {
 export interface AuctionListStreamHandlers {
   onCard: (card: AuctionListCard) => void
   onAudience: (payload: AudiencePayload) => void
-  /** 다시 붙었을 때. 첫 연결에서는 불리지 않는다 */
-  onReconnect: () => void
+  /** 서버가 이 연결을 등록했을 때. 연결마다 한 번, 첫 연결도 */
+  onReady: () => void
+  /** 서버 자리가 다 차 이 연결을 받지 않았을 때. 다시 걸 때마다 온다 */
+  onBusy: () => void
 }
 
 /**
  * GET /api/auctions/stream 구독(SSE). 목록 조회가 비로그인이라 이 통로도 세션이 필요 없다.
- * 구독 직후에는 아무 이벤트도 오지 않는다 — 서버가 보고 있는 페이지를 모르므로 첫 목록은
- * 조회 API가 주고, 여기서는 그 뒤의 변화만 온다(백엔드 문서).
+ * 서버는 보고 있는 페이지를 몰라 카드를 처음부터 주지 않는다. 등록을 마치면 ready 를 보내고, 그 뒤의 변화만 온다.
  * card 는 목록 조회의 카드 한 장과 같은 모양이고 변경분이 아니라 전체라 하나를 놓쳐도 다음이 덮는다.
  * audience 는 사람이 있는 모든 방에서 오므로 내 페이지에 없는 경매의 것도 들어온다.
+ * 끊기거나 자리가 없으면 EventSource 가 서버가 실어 보낸 간격 뒤에 스스로 다시 건다.
  */
 export function subscribeAuctionListStream({
   onCard,
   onAudience,
-  onReconnect,
+  onReady,
+  onBusy,
 }: AuctionListStreamHandlers): () => void {
   const baseURL = axiosInstance.defaults.baseURL ?? ''
   const source = new EventSource(`${baseURL}/api/auctions/stream`)
@@ -83,13 +86,14 @@ export function subscribeAuctionListStream({
     onAudience(JSON.parse(event.data) as AudiencePayload)
   })
 
-  // 끊기면 EventSource 가 스스로 다시 붙고 그 사이의 이벤트는 유실이다. 서버가 다시 보내지
-  // 않으므로 복구는 재조회뿐이다. 첫 연결은 방금 조회한 목록이 최신이라 알리지 않는다
-  let opened = false
-  source.onopen = () => {
-    if (opened) onReconnect()
-    opened = true
-  }
+  // 혼잡 응답도 200 이라 열림(onopen)으로는 자리를 얻었는지 가릴 수 없다
+  source.addEventListener('ready', () => {
+    onReady()
+  })
+
+  source.addEventListener('busy', () => {
+    onBusy()
+  })
 
   return () => source.close()
 }

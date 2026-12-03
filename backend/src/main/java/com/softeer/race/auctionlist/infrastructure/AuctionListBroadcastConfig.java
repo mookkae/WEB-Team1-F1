@@ -1,5 +1,6 @@
 package com.softeer.race.auctionlist.infrastructure;
 
+import com.softeer.race.common.presentation.StreamAdmission;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -35,5 +36,11 @@ public class AuctionListBroadcastConfig {
         // 종료는 기본 동작에 맡긴다, 컨텍스트가 닫히면 새 작업을 거부하고 돌던 작업만 끝낸 뒤 내려간다
         // 거부된 뒤에 오는 끝내기는 SseAuctionListSubscriber 가 부른 자리에서 마저 돌린다
         return executor;
+    }
+
+    // 일꾼 상한과 같은 값을 읽는다
+    @Bean
+    public StreamAdmission auctionListStreamAdmission() {
+        return new StreamAdmission(maxWorkers);
     }
 }

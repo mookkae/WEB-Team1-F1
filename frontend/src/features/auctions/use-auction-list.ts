@@ -155,6 +155,8 @@ export function useAuctionList({
   const [loadMoreError, setLoadMoreError] = useState<unknown>(null)
   // 수정·삭제 후 다시 읽기 위한 트리거. 시작 시각이 바뀌면 속한 그룹과 정렬 위치까지 달라진다.
   const [reloadToken, setReloadToken] = useState(0)
+  // 자리가 없어 실시간을 못 받는 동안 참
+  const [streamBusy, setStreamBusy] = useState(false)
   // 지금 보고 있는 목록의 세대. 목록이 갈릴 때마다 올려서, 이전 목록으로 띄운 요청의
   // 응답이 뒤늦게 도착해도 알아볼 수 있게 한다.
   const generationRef = useRef(0)
@@ -201,10 +203,7 @@ export function useAuctionList({
     // 캐시를 지웠으니 새로 읽어야 하고, 키가 갈렸다면 화면은 이미 다른 목록이며,
     // enabled가 꺼졌다면(예: 로그아웃) 아래로 내려가 복원한 목록을 비워야 한다.
     if (enabled && reloadToken === 0 && restoredKeyRef.current === key) {
-      // 복원한 목록은 떠나던 순간의 값이다. 자리를 비운 사이 목록 구독이 닫혀 있어 그동안의
-      // 입찰은 한 건도 닿지 않았고, 마감 임박 입찰이 마감을 밀었다면 카드가 아직 끝나지 않은
-      // 경매를 0초로 세다 종료 무리로 내려간다. 화면은 잇되 값만 조용히 맞춘다.
-      refresh()
+      // 복원한 목록은 떠나던 순간의 값이라, 구독이 붙으면 ready 의 재조회가 맞춘다
       // 복원이라 조회는 없지만, 목록을 벗어날 때의 정리는 조회했을 때와 같아야 한다.
       return () => {
         generationRef.current += 1
@@ -333,7 +332,7 @@ export function useAuctionList({
   paramsRef.current = { scope, filter, vehicle, enabled }
 
   /**
-   * 보고 있는 목록을 최신 값으로 갱신. 탭이 다시 보이거나 스트림이 다시 붙었을 때 쓴다.
+   * 보고 있는 목록을 최신 값으로 갱신. 스트림이 붙거나(ready) 자리가 없을 때(busy) 쓴다.
    *
    * 조회 이펙트를 다시 돌리지 않는다. 그쪽은 목록이 갈릴 때의 길이라 스켈레톤부터 그리고
    * 이어 읽어 둔 뒷 페이지를 첫 페이지로 치환해, 화면이 번쩍이고 보던 자리가 사라진다.
@@ -364,22 +363,6 @@ export function useAuctionList({
   const isFilteredRef = useRef(false)
   isFilteredRef.current = hasActiveFilter(vehicle)
 
-  // 가려진 사이에 온 것은 유실이다. 서버가 다시 보내지 않으므로 돌아올 때 목록을 갱신한다.
-  // onReconnect 는 같은 EventSource 가 스스로 붙을 때만 돌아서 이 경로를 대신하지 못한다
-  const wasHidden = useRef(false)
-  useEffect(() => {
-    if (!visible) {
-      wasHidden.current = true
-      return
-    }
-
-    // 첫 표시에서는 부르지 않는다, 그때는 방금 조회한 목록이 최신이다
-    if (wasHidden.current) {
-      wasHidden.current = false
-      refresh()
-    }
-  }, [visible, refresh])
-
   // filter 는 의존성이 아니다. 필터는 화면이 arrangeCards 로 거르는 것이라 구독을 다시 열 이유가 없다
   useEffect(() => {
     // 보지 않는 화면이 서버 연결을 물고 있을 이유가 없다
@@ -399,8 +382,16 @@ export function useAuctionList({
       onAudience: ({ auctionId, viewerCount }) => {
         setCards((current) => applyAudienceEvent(current, auctionId, viewerCount))
       },
-      // 끊긴 동안 온 것은 유실이고 서버가 다시 보내지 않는다, 복구는 갱신 몫이다
-      onReconnect: refresh,
+      // 등록 전 변화는 방송으로 오지 않아, 첫 연결도 매번 다시 읽는다
+      onReady: () => {
+        setStreamBusy(false)
+        refresh()
+      },
+      // 실시간을 못 받는 동안은 다시 걸 때마다 읽어 2초 안에 맞춘다
+      onBusy: () => {
+        setStreamBusy(true)
+        refresh()
+      },
     })
   }, [scope, enabled, visible, refresh])
 
@@ -414,5 +405,6 @@ export function useAuctionList({
     loadMoreError,
     loadMore,
     reload,
+    streamBusy,
   }
 }

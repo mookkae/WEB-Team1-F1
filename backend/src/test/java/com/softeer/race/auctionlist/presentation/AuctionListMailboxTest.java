@@ -107,6 +107,17 @@ class AuctionListMailboxTest {
     }
 
     @Test
+    @DisplayName("준비 알림만 밀려 있어도 일꾼이 붙어 한 번 나간다")
+    void readyAloneIsDelivered() {
+        mailbox.requestReady();
+
+        assertThat(mailbox.claimDrain()).isTrue();
+        assertThat(mailbox.drainReady()).isTrue();
+        assertThat(mailbox.drainReady()).isFalse();
+        assertThat(mailbox.renewDrain()).isFalse();
+    }
+
+    @Test
     @DisplayName("끝내기는 밀린 카드를 다 내보낸 뒤에 나간다")
     void closeWaitsForPendingCards() {
         mailbox.offer(card(1L, START_PRICE));

@@ -77,7 +77,7 @@ class AuctionListStreamIntegrationTest extends IntegrationTestSupport {
     }
 
     @Test
-    @DisplayName("시나리오 1 : 로그인 없이 구독 -> 연결이 열린 채 남고 아무것도 흐르지 않는다")
+    @DisplayName("시나리오 1 : 로그인 없이 구독 -> 연결이 열린 채 남고 등록을 마쳤다는 알림만 온다")
     void subscribingWithoutLoginOpensStream() throws Exception {
         // when : 세션 쿠키를 싣지 않는다
         MvcResult opened = subscribe()
@@ -89,9 +89,11 @@ class AuctionListStreamIntegrationTest extends IntegrationTestSupport {
                         content().contentTypeCompatibleWith(MediaType.TEXT_EVENT_STREAM))
                 .andReturn();
 
-        // then 3 : 서버가 그 사람의 탭과 페이지를 몰라 첫 현황이 정의되지 않는다.
-        // 헤더를 밀어내는 주석이 도착한 뒤에 본다, 안 기다리면 아직 안 온 것을 없는 것으로 읽는다
-        assertThat(awaitBody(opened, sse -> sse.contains("keep-alive"))).doesNotContain("data:");
+        // then 3 : 서버가 그 사람의 페이지를 몰라 카드는 보내지 않고, 화면이 재조회할 신호와 다시 걸기 간격만 보낸다
+        assertThat(awaitBody(opened, sse -> sse.contains("event:ready")))
+                .contains("retry:1500")
+                .doesNotContain("event:card")
+                .doesNotContain("event:audience");
 
         // then 4 : 명부에 실제로 들어갔다, 안 들어가면 방송이 이 연결을 못 찾는다
         assertThat(auctionListChannel.hasSubscribers()).isTrue();
