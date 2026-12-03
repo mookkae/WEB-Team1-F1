@@ -24,7 +24,9 @@ import org.springframework.validation.method.ParameterValidationResult;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
+import org.springframework.web.context.request.ServletWebRequest;
 import org.springframework.web.context.request.WebRequest;
+import org.springframework.web.context.request.async.AsyncRequestTimeoutException;
 import org.springframework.web.method.annotation.HandlerMethodValidationException;
 import org.springframework.web.servlet.mvc.method.annotation.ResponseEntityExceptionHandler;
 
@@ -104,6 +106,25 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
 
         return handleExceptionInternal(
                 exception, invalidRequest(exception, List.of(), request), headers, status, request);
+    }
+
+    // 이미 스트림을 보내던 응답의 만료는 정상이라 DEBUG 로만 남긴다(기본은 연결마다 WARN)
+    // 커밋 전 만료는 진짜 늦은 요청이라 기본 처리(503)에 맡긴다
+    @Override
+    protected @Nullable ResponseEntity<Object> handleAsyncRequestTimeoutException(
+            AsyncRequestTimeoutException exception,
+            HttpHeaders headers,
+            HttpStatusCode status,
+            WebRequest request) {
+
+        if (request instanceof ServletWebRequest servletRequest
+                && servletRequest.getResponse() != null
+                && servletRequest.getResponse().isCommitted()) {
+            log.debug("스트림 연결 만료 [{}]", request.getDescription(false));
+            return null;
+        }
+
+        return super.handleAsyncRequestTimeoutException(exception, headers, status, request);
     }
 
     // 개별 파라미터 검증은 위 MethodArgumentNotValidException과 별개 경로라 둘 다 재정의해야 한다
