@@ -55,7 +55,7 @@ interface StreamHandlers {
 /**
  * GET /api/notifications/stream 구독. 회원별 채널이라 경매방을 보고 있지 않아도 알림이 온다.
  *
- * EventSource는 연결이 끊기면 스스로 다시 붙는다. 다만 재연결 응답이 2xx가 아니면 표준대로
+ * EventSource는 연결이 끊기면 스스로 다시 붙는다. 다만 재연결 응답이 200이 아니면 표준대로
  * 재시도를 포기하고 CLOSED로 남으므로, 그 경우만 화면에 알린다.
  */
 export function subscribeNotifications(handlers: StreamHandlers): () => void {
