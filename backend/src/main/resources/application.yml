@@ -90,7 +90,7 @@ race:
     # 일꾼 상한이자 경매방 스트림 상한, 피크 동시 접속 약 285명 기준
     broadcast-workers: 300
   list:
-    # 경매방과 같은 이유
+    # 경매방과 같은 이유, 목록 스트림 상한이기도 하다
     broadcast-core-workers: 32
     broadcast-workers: 300
 server:

@@ -35,7 +35,9 @@ import static org.assertj.core.api.Assertions.assertThat;
         webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
         properties = {
                 "race.room.broadcast-core-workers=2",
-                "race.room.broadcast-workers=2"
+                "race.room.broadcast-workers=2",
+                "race.list.broadcast-core-workers=2",
+                "race.list.broadcast-workers=2"
         })
 @DisplayName("스트림 입장 제한 통합 테스트")
 class StreamAdmissionIntegrationTest extends IntegrationTestSupport {
@@ -134,6 +136,28 @@ class StreamAdmissionIntegrationTest extends IntegrationTestSupport {
         assertThat(roomChannel.viewerCount(live)).isEqualTo(SEATS);
     }
 
+    @Test
+    @DisplayName("시나리오 4 : 목록 자리가 다 찬 뒤 구독 -> 혼잡과 재연결 간격을 받고 응답이 끝난다")
+    void listOverflowGetsBusy() throws Exception {
+        // given : 자리만큼 목록 스트림이 열려 있다, 첫 확인 신호가 와야 서버가 등록을 마친 것이다
+        for (int viewer = 0; viewer < SEATS; viewer++) {
+            awaitFirstLine(openListStream());
+        }
+
+        // when : 한 사람이 더 붙는다
+        HttpRequest request = HttpRequest.newBuilder()
+                .uri(URI.create("http://localhost:%d/api/auctions/stream".formatted(port)))
+                .header(HttpHeaders.ACCEPT, MediaType.TEXT_EVENT_STREAM_VALUE)
+                .timeout(BUSY_TIMEOUT)
+                .GET()
+                .build();
+        HttpResponse<String> response = client.send(request, HttpResponse.BodyHandlers.ofString());
+
+        // then : 경매방과 같이 200 으로 열고 혼잡을 알린 뒤 끝낸다
+        assertThat(response.statusCode()).isEqualTo(HttpStatus.OK.value());
+        assertThat(response.body()).contains("event:busy").contains("retry:1500");
+    }
+
     // 회원을 먼저 다 만들고 연다, 시더가 공유 시계를 잠깐 과거로 옮겨 그사이 도착한 구독이 방을 안 열린 것으로 본다
     private void openRoomStreams(long auctionId, int count) {
         List<HttpRequest> requests = new ArrayList<>();
@@ -142,6 +166,21 @@ class StreamAdmissionIntegrationTest extends IntegrationTestSupport {
         }
 
         requests.forEach(request -> opened.add(client.sendAsync(request, HttpResponse.BodyHandlers.discarding())));
+    }
+
+    // 응답이 끝나지 않으므로 줄이 들어오는 것만 본다
+    private List<String> openListStream() {
+        List<String> lines = java.util.Collections.synchronizedList(new ArrayList<>());
+        HttpRequest request = HttpRequest.newBuilder()
+                .uri(URI.create("http://localhost:%d/api/auctions/stream".formatted(port)))
+                .header(HttpHeaders.ACCEPT, MediaType.TEXT_EVENT_STREAM_VALUE)
+                .GET()
+                .build();
+
+        opened.add(client.sendAsync(request, HttpResponse.BodyHandlers.ofLines())
+                .thenAccept(response -> response.body().forEach(lines::add)));
+
+        return lines;
     }
 
     private HttpRequest.Builder roomRequest(long auctionId) {
@@ -160,6 +199,18 @@ class StreamAdmissionIntegrationTest extends IntegrationTestSupport {
         while (roomChannel.viewerCount(auctionId) < expected) {
             if (Instant.now().isAfter(deadline)) {
                 throw new IllegalStateException("구독이 " + expected + "개까지 차지 않았다");
+            }
+
+            sleep();
+        }
+    }
+
+    private static void awaitFirstLine(List<String> lines) {
+        Instant deadline = Instant.now().plus(SUBSCRIBE_TIMEOUT);
+
+        while (lines.isEmpty()) {
+            if (Instant.now().isAfter(deadline)) {
+                throw new IllegalStateException("목록 스트림이 열리지 않았다");
             }
 
             sleep();

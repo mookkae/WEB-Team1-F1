@@ -34,6 +34,10 @@ class SseAuctionListSubscriber implements AuctionListSubscriber {
     // 전송에 실패해 내려간 구독도 응답은 열려 있을 수 있다, alive 만 보고 건너뛰면 그것을 못 끝낸다
     private final AtomicBoolean ended = new AtomicBoolean();
 
+    // 응답을 돌려주기 전에 끝내면 스프링이 종료 콜백을 등록하지 않아(ResponseBodyEmitter.initialize) 끝낼 때 직접 부른다
+    private volatile Runnable onEnded = () -> {
+    };
+
     SseAuctionListSubscriber(SseEmitter emitter, Executor workers) {
         this.emitter = emitter;
         this.workers = workers;
@@ -147,6 +151,12 @@ class SseAuctionListSubscriber implements AuctionListSubscriber {
             // 컨테이너가 회수한 응답에서 무엇이 나올지 규약이 없다, 던지지 않는 것이 계약이라 여기서 막는다
             log.debug("목록 스트림 연결을 끝내는 중 이미 닫혀 있었다", e);
         }
+
+        onEnded.run();
+    }
+
+    void onEnded(Runnable onEnded) {
+        this.onEnded = onEnded;
     }
 
     // 데이터가 아니라 SSE 주석 한 줄이다, 화면은 무시하고 우리는 연결이 살아 있는지만 확인한다
