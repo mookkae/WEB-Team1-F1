@@ -47,6 +47,10 @@ class SseRoomSubscription implements RoomSubscription {
     // 배달이 구독마다 일꾼 하나라 이 표시에 동기화가 필요 없다
     private boolean retryAdvertised;
 
+    // 응답을 돌려주기 전에 끝내면 스프링이 종료 콜백을 등록하지 않아(ResponseBodyEmitter.initialize) 끝낼 때 직접 부른다
+    private volatile Runnable onEnded = () -> {
+    };
+
     SseRoomSubscription(long auctionId, long viewerId, SseEmitter emitter, Executor workers) {
         this.auctionId = auctionId;
         this.viewerId = viewerId;
@@ -195,6 +199,12 @@ class SseRoomSubscription implements RoomSubscription {
             // 던지지 않는다고 계약에 적었으므로 여기서 막는다, 원하던 상태는 이미 되어 있다
             log.debug("경매방 연결을 끝내는 중 이미 닫혀 있었다, 경매 {}", auctionId, e);
         }
+
+        onEnded.run();
+    }
+
+    void onEnded(Runnable onEnded) {
+        this.onEnded = onEnded;
     }
 
     @Override

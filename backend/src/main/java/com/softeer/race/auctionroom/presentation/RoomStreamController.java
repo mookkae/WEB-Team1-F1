@@ -1,7 +1,6 @@
 package com.softeer.race.auctionroom.presentation;
 
 import com.softeer.race.auctionroom.application.RoomStreamService;
-import com.softeer.race.auctionroom.application.RoomSubscription;
 import com.softeer.race.auth.domain.AuthenticatedUser;
 import com.softeer.race.auth.presentation.annotation.LoginUser;
 import com.softeer.race.common.presentation.StreamAdmission;
@@ -57,7 +56,7 @@ public class RoomStreamController implements RoomStreamApi {
         }
 
         SseEmitter emitter = new SseEmitter(STREAM_TIMEOUT_MILLIS);
-        RoomSubscription subscription =
+        SseRoomSubscription subscription =
                 new SseRoomSubscription(auctionId, authenticatedUser.id(), emitter, roomBroadcastExecutor);
 
         // 타임아웃 뒤에 완료 콜백이 잇달아 와서 해제가 두 번 불린다
@@ -73,6 +72,7 @@ public class RoomStreamController implements RoomStreamApi {
             }
         };
 
+        subscription.onEnded(unsubscribe);
         emitter.onCompletion(unsubscribe);
         emitter.onTimeout(unsubscribe);
         emitter.onError(error -> {
