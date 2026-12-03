@@ -258,6 +258,15 @@ describe('mergeFirstPage', () => {
     expect(ids(next)).toEqual([1, 2, 3, 4, 5, 6])
   })
 
+  // 재조회를 기다리는 사이 스트림이 더 새 입찰을 칠했고, 응답은 그 입찰 전에 읽은 값이다
+  it('다시 읽어 온 값이 화면 카드보다 낡았으면 화면 카드를 남긴다', () => {
+    const streamed = { ...page[1], currentPrice: page[1].currentPrice + 1_000_000 }
+    const next = mergeFirstPage([page[0], streamed, ...page.slice(2)], [page[0], page[1]])
+
+    expect(next[1]).toBe(streamed)
+    expect(ids(next)).toEqual([1, 2, 3, 4, 5, 6])
+  })
+
   it('첫 페이지에 없던 카드는 순서를 지켜 뒤에 남는다', () => {
     // 이어 보기로 읽어 둔 뒷 페이지다. 첫 페이지만 다시 읽었다고 사라져서는 안 된다
     const tail = [card(7, '11:00:00', '11:20:00'), card(8, '10:50:00', '11:10:00')]
