@@ -67,6 +67,20 @@ class SseRoomSubscriptionTest {
     }
 
     @Test
+    @DisplayName("응답을 돌려주기 전에 서버가 끝내도 끝남을 알린다")
+    void closeBeforeResponseStillReportsEnd() {
+        // 스프링에 넘기기 전의 응답이다, 이때 끝내면 스프링은 종료 콜백을 등록하지 않는다
+        SseEmitter emitter = new SseEmitter();
+        SseRoomSubscription subscription = new SseRoomSubscription(AUCTION, VIEWER, emitter, DIRECT);
+        List<String> ended = new ArrayList<>();
+        subscription.onEnded(() -> ended.add("ended"));
+
+        subscription.close();
+
+        assertThat(ended).containsExactly("ended");
+    }
+
+    @Test
     @DisplayName("사람 수와 현황은 서로의 순서를 밀어내지 않는다")
     void viewerCountAndStateAreOrderedApart() {
         RecordingEmitter emitter = new RecordingEmitter();
