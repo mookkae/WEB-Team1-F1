@@ -138,6 +138,7 @@ function RoomContent({ auctionId }: { auctionId: number }) {
     flashKey,
     extended,
     clockOffset,
+    streamBusy,
     placeBid,
   } = useAuctionRoom(auctionId)
 
@@ -178,6 +179,13 @@ function RoomContent({ auctionId }: { auctionId: number }) {
   return (
     <main aria-label={`${room.vehicle.model} 경매`} className="mx-auto max-w-7xl px-6 py-8">
       <RoomHeading vehicle={room.vehicle} mode={room.phase} />
+
+      {/* 실시간만 쉬는 동안이다, 입찰과 지금 값은 그대로 쓸 수 있어 방을 가리지 않는다 */}
+      {streamBusy && (
+        <p role="status" className="mt-4 rounded-md bg-muted px-4 py-3 text-sm text-muted-foreground">
+          보는 사람이 많아 실시간 갱신을 잠시 쉬어요. 자리가 나면 자동으로 다시 이어집니다.
+        </p>
+      )}
 
       {room.phase === 'WAITING' && <WaitingRoom room={room} clockOffset={clockOffset} />}
 

@@ -12,6 +12,7 @@ import {
   subscribeRoomStream,
 } from '@/features/auction-room/api'
 import { openingOutcomeOf } from '@/features/auction-room/opening-outcome'
+import { isStalerThan } from '@/lib/staleness'
 import type {
   AuctionRoomView,
   BidIncrementBand,
@@ -67,6 +68,8 @@ export function useAuctionRoom(auctionId: number) {
   // 서버 시각 - 이 브라우저 시계. 마감 시각은 서버가 정하는데 남은 시간을 브라우저 시계로 세면
   // 시계가 틀어진 사람은 다른 마감을 본다. 응답이 실어 주는 서버 시각으로 그 차이를 메운다
   const [clockOffset, setClockOffset] = useState(0)
+  // 자리가 없어 실시간을 못 받는 동안 참, 자리를 얻어 첫 현황이 오면 거짓
+  const [streamBusy, setStreamBusy] = useState(false)
 
   const myBidAmounts = useRef<Set<number>>(new Set())
   const prevPrice = useRef<number | null>(null)
@@ -252,10 +255,25 @@ export function useAuctionRoom(auctionId: number) {
               (state) => {
                 // 조회가 200 인 것으로는 부족하다, 구독이 값을 보내와야 연결이 산 것이다
                 reconnectAttempts = 0
+                setStreamBusy(false)
                 mergeStreamState(state)
               },
               mergeViewerCount,
               reconnect,
+              () => {
+                // 다시 거는 것은 EventSource 몫이다, 여기서 부르면 재시도가 둘이 된다
+                // 넘친 손님도 입찰하므로 혼잡마다 다시 받아 2초 안에 맞춘다
+                setStreamBusy(true)
+                fetchAuctionRoom(auctionId)
+                  .then((view) => {
+                    if (cancelled) return
+                    // 그사이 스트림이 더 새 값을 줬을 수 있어, 화면보다 낡았으면 버린다
+                    setRoom((prev) => (prev != null && isStalerThan(view, prev) ? prev : view))
+                  })
+                  .catch(() => {
+                    // 실패해도 다음 혼잡이나 첫 현황이 맞춘다
+                  })
+              },
             )
           }
         })
@@ -362,6 +380,7 @@ export function useAuctionRoom(auctionId: number) {
     flashKey,
     extended,
     clockOffset,
+    streamBusy,
     placeBid: bid,
   }
 }

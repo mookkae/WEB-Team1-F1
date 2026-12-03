@@ -1,6 +1,7 @@
 import { act, renderHook, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { fetchAuctionRoom } from '@/features/auction-room/api'
 import type { AuctionRoomView, RoomStreamState } from '@/features/auction-room/types'
 
 import { useAuctionRoom } from './use-auction-room'
@@ -64,11 +65,23 @@ vi.mock('@/features/auction-room/api', () => ({
   fetchBidIncrementBands: vi.fn(async () => []),
   fetchRoomOpening: vi.fn(),
   placeBid: vi.fn(),
-  subscribeRoomStream: vi.fn((_auctionId: number, onState: (state: RoomStreamState) => void) => {
-    pushState = onState
-    return () => {}
-  }),
+  subscribeRoomStream: vi.fn(
+    (
+      _auctionId: number,
+      onState: (state: RoomStreamState) => void,
+      _onViewers: unknown,
+      _onClosed: unknown,
+      onBusy?: () => void,
+    ) => {
+      pushState = onState
+      pushBusy = onBusy ?? null
+      return () => {}
+    },
+  ),
 }))
+
+// 서버가 자리가 다 찼다고 알리는 순간을 테스트가 직접 일으킨다
+let pushBusy: (() => void) | null = null
 
 describe('useAuctionRoom 마감 처리', () => {
   beforeEach(() => {
@@ -107,5 +120,63 @@ describe('useAuctionRoom 마감 처리', () => {
     })
 
     expect(result.current.entry).toBe('CLOSED')
+  })
+})
+
+describe('useAuctionRoom 서버 자리가 다 찼을 때', () => {
+  beforeEach(() => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    vi.setSystemTime(new Date(SERVER_NOW))
+    pushState = null
+    pushBusy = null
+    vi.mocked(fetchAuctionRoom).mockClear()
+  })
+
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  // 혼잡은 방이 닫힌 것이 아니다, 방을 가리지 않고 혼잡마다 지금 값을 다시 맞추며 실시간만 쉰다
+  it('혼잡을 받을 때마다 방에 남아 실시간이 쉰다고 알리고 지금 값을 다시 받는다', async () => {
+    const { result } = renderHook(() => useAuctionRoom(1))
+    await waitFor(() => expect(result.current.entry).toBe('OPEN'))
+    const fetchedBefore = vi.mocked(fetchAuctionRoom).mock.calls.length
+
+    act(() => pushBusy?.())
+
+    expect(result.current.entry).toBe('OPEN')
+    expect(result.current.streamBusy).toBe(true)
+    await waitFor(() => expect(vi.mocked(fetchAuctionRoom).mock.calls.length).toBe(fetchedBefore + 1))
+
+    // 다시 걸어도 자리가 없으면 또 혼잡이 온다, 그때도 다시 받아야 쉬는 동안의 화면이 2초 안에 맞는다
+    act(() => pushBusy?.())
+
+    await waitFor(() => expect(vi.mocked(fetchAuctionRoom).mock.calls.length).toBe(fetchedBefore + 2))
+  })
+
+  it('혼잡 뒤에 현황이 다시 오면 쉰다는 알림을 내린다', async () => {
+    const { result } = renderHook(() => useAuctionRoom(1))
+    await waitFor(() => expect(result.current.entry).toBe('OPEN'))
+
+    act(() => pushBusy?.())
+    act(() => pushState?.(streamState(END_AT)))
+
+    expect(result.current.streamBusy).toBe(false)
+  })
+
+  // 혼잡 재조회는 HTTP, 자리를 얻은 뒤 첫 현황은 스트림이라 도착 순서가 뒤집힐 수 있다
+  it('혼잡 재조회가 더 새 현황 뒤에 도착하면 버린다', async () => {
+    const { result } = renderHook(() => useAuctionRoom(1))
+    await waitFor(() => expect(result.current.entry).toBe('OPEN'))
+
+    let answer: (view: AuctionRoomView) => void = () => {}
+    vi.mocked(fetchAuctionRoom).mockImplementationOnce(() => new Promise((resolve) => { answer = resolve }))
+
+    act(() => pushBusy?.())
+    // 재조회가 답하기 전에 자리를 얻어 더 높은 가격의 현황이 먼저 온다
+    act(() => pushState?.(streamState(END_AT)))
+    await act(async () => answer(room(END_AT)))
+
+    expect(result.current.room?.currentPrice).toBe(10_100_000)
   })
 })

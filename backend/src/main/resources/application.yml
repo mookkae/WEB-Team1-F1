@@ -87,7 +87,7 @@ race:
     ended-room-close-interval-seconds: 5
     # 평소 일꾼 수, 진행 방 하나(약 30명) 방송을 새 일꾼 없이 받는다
     broadcast-core-workers: 32
-    # 일꾼 상한, 피크 동시 접속 약 285명 기준
+    # 일꾼 상한이자 경매방 스트림 상한, 피크 동시 접속 약 285명 기준
     broadcast-workers: 300
   list:
     # 경매방과 같은 이유
