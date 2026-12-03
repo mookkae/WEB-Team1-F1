@@ -134,10 +134,14 @@ class StreamAdmissionIntegrationTest extends IntegrationTestSupport {
         assertThat(roomChannel.viewerCount(live)).isEqualTo(SEATS);
     }
 
+    // 회원을 먼저 다 만들고 연다, 시더가 공유 시계를 잠깐 과거로 옮겨 그사이 도착한 구독이 방을 안 열린 것으로 본다
     private void openRoomStreams(long auctionId, int count) {
+        List<HttpRequest> requests = new ArrayList<>();
         for (int viewer = 0; viewer < count; viewer++) {
-            opened.add(client.sendAsync(roomRequest(auctionId).build(), HttpResponse.BodyHandlers.discarding()));
+            requests.add(roomRequest(auctionId).build());
         }
+
+        requests.forEach(request -> opened.add(client.sendAsync(request, HttpResponse.BodyHandlers.discarding())));
     }
 
     private HttpRequest.Builder roomRequest(long auctionId) {
