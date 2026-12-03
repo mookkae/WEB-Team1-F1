@@ -7,10 +7,9 @@ import com.softeer.race.common.presentation.dto.response.ValidationErrorResponse
 import java.util.List;
 import java.util.Objects;
 import java.util.stream.Stream;
+import lombok.extern.slf4j.Slf4j;
 import org.jspecify.annotations.NullMarked;
 import org.jspecify.annotations.Nullable;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatusCode;
 import org.springframework.http.ProblemDetail;
@@ -24,7 +23,9 @@ import org.springframework.validation.method.ParameterValidationResult;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
+import org.springframework.web.context.request.ServletWebRequest;
 import org.springframework.web.context.request.WebRequest;
+import org.springframework.web.context.request.async.AsyncRequestTimeoutException;
 import org.springframework.web.method.annotation.HandlerMethodValidationException;
 import org.springframework.web.servlet.mvc.method.annotation.ResponseEntityExceptionHandler;
 
@@ -33,11 +34,10 @@ import org.springframework.web.servlet.mvc.method.annotation.ResponseEntityExcep
 // 응답은 handleExceptionInternal을 거친다, 응답이 이미 커밋된 경우를 처리하고
 // jakarta.servlet.error.exception 속성을 세팅해 서블릿 오류 처리 계층이 예외를 볼 수 있게 해준다
 // @NullMarked는 재정의하는 스프링 메서드의 파라미터 널 계약을 맞추기 위한 것이다
+@Slf4j
 @NullMarked
 @RestControllerAdvice
 public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
-
-    private static final Logger log = LoggerFactory.getLogger(GlobalExceptionHandler.class);
 
     private static final String CODE = "code";
     private static final String ERRORS = "errors";
@@ -104,6 +104,25 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
 
         return handleExceptionInternal(
                 exception, invalidRequest(exception, List.of(), request), headers, status, request);
+    }
+
+    // 이미 스트림을 보내던 응답의 만료는 정상이라 DEBUG 로만 남긴다(기본은 연결마다 WARN)
+    // 커밋 전 만료는 진짜 늦은 요청이라 기본 처리(503)에 맡긴다
+    @Override
+    protected @Nullable ResponseEntity<Object> handleAsyncRequestTimeoutException(
+            AsyncRequestTimeoutException exception,
+            HttpHeaders headers,
+            HttpStatusCode status,
+            WebRequest request) {
+
+        if (request instanceof ServletWebRequest servletRequest
+                && servletRequest.getResponse() != null
+                && servletRequest.getResponse().isCommitted()) {
+            log.debug("스트림 연결 만료 [{}]", request.getDescription(false));
+            return null;
+        }
+
+        return super.handleAsyncRequestTimeoutException(exception, headers, status, request);
     }
 
     // 개별 파라미터 검증은 위 MethodArgumentNotValidException과 별개 경로라 둘 다 재정의해야 한다

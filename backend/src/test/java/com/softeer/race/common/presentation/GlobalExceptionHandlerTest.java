@@ -1,5 +1,6 @@
 package com.softeer.race.common.presentation;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
@@ -14,11 +15,18 @@ import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Positive;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
 import org.springframework.context.annotation.Import;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
+import org.springframework.mock.web.MockHttpServletRequest;
+import org.springframework.mock.web.MockHttpServletResponse;
 import org.springframework.orm.ObjectOptimisticLockingFailureException;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
@@ -28,6 +36,8 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.context.request.ServletWebRequest;
+import org.springframework.web.context.request.async.AsyncRequestTimeoutException;
 
 // 네 트랙이 모두 이 응답 계약에 의존하므로 실제 직렬화까지 확인한다
 @WebMvcTest(controllers = GlobalExceptionHandlerTest.TestController.class)
@@ -41,6 +51,36 @@ class GlobalExceptionHandlerTest {
     // AuthInterceptor가 들어오면서 그 의존성인 SessionService가 없어 컨텍스트 로딩이 실패하므로 채워 준다
     @MockitoBean
     private SessionService sessionService;
+
+    @Autowired
+    private GlobalExceptionHandler handler;
+
+    // MockMvc 로는 비동기 만료를 일으킬 수 없어 처리기를 직접 부른다
+    @Test
+    @ExtendWith(OutputCaptureExtension.class)
+    @DisplayName("이미 응답을 보내던 연결의 만료는 경고 없이 넘어간다")
+    void committedStreamTimeoutIsNotWarned(CapturedOutput output) {
+        MockHttpServletResponse response = new MockHttpServletResponse();
+        response.setCommitted(true);
+
+        ResponseEntity<Object> handled = handler.handleAsyncRequestTimeoutException(new AsyncRequestTimeoutException(),
+                new HttpHeaders(), HttpStatus.SERVICE_UNAVAILABLE, new ServletWebRequest(new MockHttpServletRequest(), response));
+
+        // 스프링 기본 처리는 이미 나간 응답마다 이 경고를 남긴다
+        assertThat(handled).isNull();
+        assertThat(output).doesNotContain("Response already committed");
+    }
+
+    @Test
+    @DisplayName("응답을 보내기 전에 시간이 다 된 요청은 503 으로 내려간다")
+    void uncommittedTimeoutIsServiceUnavailable() {
+        ResponseEntity<Object> handled = handler.handleAsyncRequestTimeoutException(new AsyncRequestTimeoutException(),
+                new HttpHeaders(), HttpStatus.SERVICE_UNAVAILABLE,
+                new ServletWebRequest(new MockHttpServletRequest(), new MockHttpServletResponse()));
+
+        assertThat(handled).isNotNull();
+        assertThat(handled.getStatusCode()).isEqualTo(HttpStatus.SERVICE_UNAVAILABLE);
+    }
 
     @Test
     @DisplayName("비즈니스 예외는 ErrorCode의 상태코드와 code를 담아 내려간다")

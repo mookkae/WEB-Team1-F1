@@ -23,7 +23,8 @@ import java.util.concurrent.atomic.AtomicBoolean;
 @RequestMapping("/api/auctions")
 public class RoomStreamController implements RoomStreamApi {
 
-    // 연결이 경매 하나를 끝까지 버티게 한다, 방 열림 30분에 연장까지 포함한 경매 최대 30분을 더한 값 위다
+    // 보통 경매는 이 안에 끝난다(방 30분 + 경매 20분 + 연장)
+    // 연장 상한이 없어 경매 도중에 만료될 수 있다
     private static final long STREAM_TIMEOUT_MILLIS = Duration.ofMinutes(90).toMillis();
 
     private final RoomStreamService roomStreamService;
