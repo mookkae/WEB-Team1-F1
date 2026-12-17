@@ -11,7 +11,7 @@ import java.util.concurrent.Semaphore;
 // 열린 스트림 수를 배달 일꾼 상한 아래로 묶는다, 넘치면 입찰 스레드가 배달을 떠맡아 멈춘다
 public class StreamAdmission {
 
-    private static final String BUSY_EVENT = "busy";
+    public static final String BUSY_EVENT = "busy";
 
     // 넘친 화면이 다시 맞기까지의 간격, 2초를 넘기면 안 된다
     public static final long RECONNECT_MILLIS = 1_500L;
