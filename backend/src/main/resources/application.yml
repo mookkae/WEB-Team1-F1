@@ -85,12 +85,12 @@ race:
     # 마감 방송이 유실된 방을 끊는다, 정상 경로는 방송 직후에 끊으므로 여기까지 오지 않는다
     # 부하가 이 값을 안 가른다, 방 200개에서 1초와 30초 사이 입찰 응답이 회차 흔들림 안이었다
     ended-room-close-interval-seconds: 5
-    # 평소 일꾼 수, 진행 방 하나(약 30명) 방송을 새 일꾼 없이 받는다
-    broadcast-core-workers: 32
-    # 일꾼 상한이자 경매방 스트림 상한, 피크 동시 접속 약 285명 기준
-    broadcast-workers: 300
+    # 방 하나 전원에게 한꺼번에 나가는 쓰기를 1초 안에 마치는 수
+    broadcast-workers: 2
+    # 경매방 스트림 상한, 피크 동시 접속 약 285명 기준
+    stream-seats: 300
   list:
-    # 경매방과 같은 이유, 목록 스트림 상한이기도 하다
+    # 목록은 기다리는 쓰기라 일꾼 상한이 곧 목록 스트림 상한이다, 피크 동시 접속 약 285명 기준
     broadcast-core-workers: 32
     broadcast-workers: 300
 server:

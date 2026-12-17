@@ -42,8 +42,8 @@ race:
   room:
     heartbeat-interval-seconds: 1
     ended-room-close-interval-seconds: 5
-    broadcast-core-workers: 32
-    broadcast-workers: 300
+    broadcast-workers: 2
+    stream-seats: 300
   list:
     # 운영 설정과 같게 둔다
     broadcast-core-workers: 32
