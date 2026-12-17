@@ -26,16 +26,16 @@ import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-// 열린 스트림 수가 일꾼 상한을 넘지 않는지는 실제 연결을 열어야 드러난다
+// 열린 스트림 수가 상한을 넘지 않는지는 실제 연결을 열어야 드러난다
 // 상한을 둘로 좁힌다, 넘는 순간이 세 번째 연결에서 바로 보인다
 @SpringBootTest(
         webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
         properties = {
-                "race.room.broadcast-core-workers=2",
-                "race.room.broadcast-workers=2",
+                "race.room.stream-seats=2",
                 "race.list.broadcast-core-workers=2",
                 "race.list.broadcast-workers=2"
         })
@@ -80,12 +80,10 @@ class StreamAdmissionIntegrationTest extends IntegrationTestSupport {
     void roomOverflowGetsBusy() throws Exception {
         // given : 자리만큼 붙어 있다
         long auctionId = liveRoom();
-        openRoomStreams(auctionId, SEATS);
-        awaitSubscribed(auctionId, SEATS);
+        fillSeats(auctionId);
 
         // when : 한 사람이 더 붙는다
-        HttpResponse<String> response = client.send(roomRequest(auctionId).timeout(BUSY_TIMEOUT).build(),
-                HttpResponse.BodyHandlers.ofString());
+        HttpResponse<String> response = sendUntilEnd(roomRequest(auctionId).build());
 
         // then : 200 으로 열고 혼잡을 알린 뒤 끝낸다, 200 이 아니면 브라우저가 다시 붙지 않는다
         assertThat(response.statusCode()).isEqualTo(HttpStatus.OK.value());
@@ -100,16 +98,14 @@ class StreamAdmissionIntegrationTest extends IntegrationTestSupport {
     void roomSeatsComeBackWhenStreamsEnd() {
         // given : 자리가 다 찼다
         long full = liveRoom();
-        openRoomStreams(full, SEATS);
-        awaitSubscribed(full, SEATS);
+        fillSeats(full);
 
         // when : 서버가 그 방의 연결을 끝낸다
         roomChannel.closeRoom(full);
 
         // then : 끝난 연결의 자리가 돌아와 다른 방에 자리만큼 다시 붙는다
         long next = liveRoom();
-        openRoomStreams(next, SEATS);
-        awaitSubscribed(next, SEATS);
+        fillSeats(next);
 
         assertThat(roomChannel.viewerCount(next)).isEqualTo(SEATS);
     }
@@ -130,8 +126,7 @@ class StreamAdmissionIntegrationTest extends IntegrationTestSupport {
 
         // then : 거절된 시도가 자리를 쥐고 있지 않아 열린 방에 자리만큼 붙는다
         long live = liveRoom();
-        openRoomStreams(live, SEATS);
-        awaitSubscribed(live, SEATS);
+        fillSeats(live);
 
         assertThat(roomChannel.viewerCount(live)).isEqualTo(SEATS);
     }
@@ -148,10 +143,9 @@ class StreamAdmissionIntegrationTest extends IntegrationTestSupport {
         HttpRequest request = HttpRequest.newBuilder()
                 .uri(URI.create("http://localhost:%d/api/auctions/stream".formatted(port)))
                 .header(HttpHeaders.ACCEPT, MediaType.TEXT_EVENT_STREAM_VALUE)
-                .timeout(BUSY_TIMEOUT)
                 .GET()
                 .build();
-        HttpResponse<String> response = client.send(request, HttpResponse.BodyHandlers.ofString());
+        HttpResponse<String> response = sendUntilEnd(request);
 
         // then : 경매방과 같이 200 으로 열고 혼잡을 알린 뒤 끝낸다
         assertThat(response.statusCode()).isEqualTo(HttpStatus.OK.value());
@@ -159,13 +153,23 @@ class StreamAdmissionIntegrationTest extends IntegrationTestSupport {
     }
 
     // 회원을 먼저 다 만들고 연다, 시더가 공유 시계를 잠깐 과거로 옮겨 그사이 도착한 구독이 방을 안 열린 것으로 본다
-    private void openRoomStreams(long auctionId, int count) {
+    private void fillSeats(long auctionId) {
         List<HttpRequest> requests = new ArrayList<>();
-        for (int viewer = 0; viewer < count; viewer++) {
+        for (int viewer = 0; viewer < SEATS; viewer++) {
             requests.add(roomRequest(auctionId).build());
         }
 
         requests.forEach(request -> opened.add(client.sendAsync(request, HttpResponse.BodyHandlers.discarding())));
+
+        Instant deadline = Instant.now().plus(SUBSCRIBE_TIMEOUT);
+
+        while (roomChannel.viewerCount(auctionId) < SEATS) {
+            if (Instant.now().isAfter(deadline)) {
+                throw new IllegalStateException("구독이 자리만큼 차지 않았다");
+            }
+
+            sleep();
+        }
     }
 
     // 응답이 끝나지 않으므로 줄이 들어오는 것만 본다
@@ -193,16 +197,10 @@ class StreamAdmissionIntegrationTest extends IntegrationTestSupport {
                 .GET();
     }
 
-    private void awaitSubscribed(long auctionId, int expected) {
-        Instant deadline = Instant.now().plus(SUBSCRIBE_TIMEOUT);
-
-        while (roomChannel.viewerCount(auctionId) < expected) {
-            if (Instant.now().isAfter(deadline)) {
-                throw new IllegalStateException("구독이 " + expected + "개까지 차지 않았다");
-            }
-
-            sleep();
-        }
+    // 요청 시한은 헤더까지만 잰다, 혼잡 대신 스트림이 열리면 본문이 안 끝나 여기서 실패한다
+    private HttpResponse<String> sendUntilEnd(HttpRequest request) throws Exception {
+        return client.sendAsync(request, HttpResponse.BodyHandlers.ofString())
+                .get(BUSY_TIMEOUT.toMillis(), TimeUnit.MILLISECONDS);
     }
 
     private static void awaitFirstLine(List<String> lines) {

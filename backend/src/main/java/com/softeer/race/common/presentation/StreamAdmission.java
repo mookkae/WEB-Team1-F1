@@ -8,7 +8,7 @@ import java.io.UncheckedIOException;
 import java.util.Map;
 import java.util.concurrent.Semaphore;
 
-// 열린 스트림 수를 배달 일꾼 상한 아래로 묶는다, 넘치면 입찰 스레드가 배달을 떠맡아 멈춘다
+// 열린 스트림 수를 묶는다, 넘친 연결은 혼잡을 받고 간격 뒤에 다시 붙는다
 public class StreamAdmission {
 
     public static final String BUSY_EVENT = "busy";
