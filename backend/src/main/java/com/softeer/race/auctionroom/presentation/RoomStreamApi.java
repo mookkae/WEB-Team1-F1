@@ -8,9 +8,11 @@ import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import com.softeer.race.auctionroom.presentation.response.RoomStateResponse;
 import com.softeer.race.auth.domain.AuthenticatedUser;
+import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletResponse;
 import org.springframework.http.MediaType;
-import org.springframework.http.ResponseEntity;
-import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
+
+import java.io.IOException;
 
 @Tag(name = "AuctionRoom", description = "경매방 현황 조회 API")
 public interface RoomStreamApi {
@@ -40,9 +42,11 @@ public interface RoomStreamApi {
             description = "아직 열리지 않았거나(ROOM_NOT_OPEN_YET), 마감돼 현황 전송이 끝났거나"
                     + "(ROOM_STREAM_ENDED), 이미 종료된(ROOM_ALREADY_CLOSED) 방입니다. "
                     + "첫째는 기다렸다 다시 열면 되고 나머지 둘은 결과 요약 API로 가야 합니다.")
-    ResponseEntity<SseEmitter> stream(
+    void stream(
             @Parameter(description = "경매 식별자", example = "1") long auctionId,
 
             // 값을 쓰지 않고 로그인 요구를 선언하는 파라미터다, 요청에 실리지 않으므로 문서에서 감춘다
-            @Parameter(hidden = true) AuthenticatedUser authenticatedUser);
+            @Parameter(hidden = true) AuthenticatedUser authenticatedUser,
+            @Parameter(hidden = true) HttpServletRequest request,
+            @Parameter(hidden = true) HttpServletResponse response) throws IOException;
 }
