@@ -7,12 +7,15 @@ import com.softeer.race.auth.application.SessionService;
 import com.softeer.race.auth.presentation.support.SessionCookieFactory;
 import com.softeer.race.bid.domain.BidAccepted;
 import com.softeer.race.support.IntegrationTestSupport;
+import com.softeer.race.support.SseConnection;
 import com.softeer.race.user.domain.Role;
 import jakarta.servlet.http.Cookie;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.http.MediaType;
 import org.springframework.test.context.jdbc.Sql;
@@ -21,6 +24,7 @@ import org.springframework.test.web.servlet.ResultActions;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
+import java.net.http.HttpClient;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.time.LocalDateTime;
@@ -32,18 +36,17 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
 /**
- * 목록 변화 구독을 컨트롤러에서 채널까지
- * <p>
- * 단위테스트로는 볼 수 없는 것만 여기서 고정한다. 응답이 끝나지 않고 열린 채 남는지,
- * 미디어타입이 맞는지, 세션 없이도 열리는지, 그리고 커밋된 입찰이 열려 있는 연결로
- * 흘러 들어가는지다. 넷 다 객체를 돌려받아서는 알 수 없다.
- * <p>
- * 보는 사람이 없을 때 조회를 건너뛰는지는 여기서 보지 않는다. 쿼리 수는 클라이언트가 관찰할 수
- * 있는 동작이 아니라 구현 속성이고 show-sql 로 눈으로 확인한다.
+ * 목록 변화 구독을 컨트롤러에서 채널까지, 열린 채 남는지와 커밋된 입찰이 흘러 드는지는 응답 객체로 알 수 없다
  */
+@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 @DisplayName("경매 목록 스트림 통합 테스트")
 @Sql("/sql/bid-increment-bands.sql")
 class AuctionListStreamIntegrationTest extends IntegrationTestSupport {
+
+    @LocalServerPort
+    private int port;
+
+    private final HttpClient client = HttpClient.newHttpClient();
 
     // 러너 시간대(UTC)와 로컬(KST)에서 결과가 갈리지 않도록 실제 시각을 쓰지 않는다
     private static final LocalDateTime NOW = LocalDateTime.of(2026, 8, 3, 20, 45, 12);
@@ -134,16 +137,14 @@ class AuctionListStreamIntegrationTest extends IntegrationTestSupport {
         bid(auctionId, START_PRICE - 1L)
                 .andExpectAll(status().isConflict(), jsonPath("$.code").value("BID_AMOUNT_TOO_LOW"));
 
-        // then : 성립하지 않은 입찰은 방송의 근거가 아니다.
-        // 이 경로는 이벤트가 아예 발행되지 않아 리스너의 phase 와 무관하다, 그쪽은 시나리오 4 가 본다
+        // then : 성립하지 않은 입찰은 방송의 근거가 아니다, 리스너 phase 는 시나리오 4 가 본다
         assertThat(afterSurelyDelivered(opened)).doesNotContain("\"auctionId\":" + auctionId);
     }
 
     @Test
     @DisplayName("시나리오 4 : 이벤트가 발행된 트랜잭션이 롤백 -> 카드가 나가지 않는다")
     void rolledBackTransactionStreamsNothing() throws Exception {
-        // given : 발행까지 갔다가 뒤집히는 트랜잭션이라야 리스너의 phase 가 드러난다.
-        // 거절된 입찰로는 재현되지 않는다, 그쪽은 발행 전에 끊긴다
+        // given : 발행까지 갔다가 뒤집히는 트랜잭션이라야 리스너의 phase 가 드러난다
         long auctionId = liveAuction();
         MvcResult opened = subscribe().andExpect(request().asyncStarted()).andReturn();
 
@@ -193,8 +194,7 @@ class AuctionListStreamIntegrationTest extends IntegrationTestSupport {
     @Test
     @DisplayName("시나리오 7 : 경매가 마감 -> 그 카드가 종료로 흘러온다")
     void closedAuctionStreamsCard() throws Exception {
-        // given : 시작 전이를 먼저 소모한다. 시작과 마감이 한 틱에 겹치면 시작이 낸 카드만으로
-        // 단정이 통과해 마감 리스너를 지워도 드러나지 않는다
+        // given : 시작 전이를 먼저 소모한다, 한 틱에 겹치면 마감 리스너를 지워도 단정이 통과한다
         long auctionId = auctionStartingNow();
         scheduler.advanceAuctions();
 
@@ -249,12 +249,11 @@ class AuctionListStreamIntegrationTest extends IntegrationTestSupport {
         return mockMvc.perform(get("/api/auctions/stream"));
     }
 
-    private void enterRoom(long auctionId) throws Exception {
+    // 첫 현황이 오면 명부에 오른 것이다
+    private void enterRoom(long auctionId) {
         String token = sessionService.issue(users.user("한구경", Role.DEALER));
 
-        mockMvc.perform(get("/api/auctions/{auctionId}/room/stream", auctionId)
-                        .cookie(new Cookie(SessionCookieFactory.COOKIE_NAME, token)))
-                .andExpect(status().isOk());
+        SseConnection.openRoom(client, port, auctionId, token).awaitUntil(sse -> sse.contains("\"phase\""));
     }
 
     // 경매방 명부는 싱글턴이라 앞 테스트가 남긴 방의 이벤트가 섞인다, 내 경매 것만 센다
@@ -280,10 +279,6 @@ class AuctionListStreamIntegrationTest extends IntegrationTestSupport {
         return room(NOW.minusMinutes(1));
     }
 
-    private long auctionEndedLongAgo() {
-        return room(NOW.minusHours(1));
-    }
-
     // 시더는 전부 예약 상태로 세운다, 진행중으로 올리는 것은 advanceAuctions 가 할 일이다
     private long room(LocalDateTime startAt) {
         return rooms.room(users.user("박판매", Role.GENERAL), startAt).startPrice(START_PRICE).create();
@@ -305,8 +300,7 @@ class AuctionListStreamIntegrationTest extends IntegrationTestSupport {
                 """, NOW, auctionId);
     }
 
-    // 배달이 부른 스레드를 떠나 일꾼에서 돌므로 내보낸 직후에 읽으면 본문이 아직 비어 있다
-    // 못 기다리면 마지막 본문을 그대로 준다, 여기서 던지면 무엇이 안 왔는지가 아니라 시간 초과만 보인다
+    // 배달이 일꾼에서 돌아 내보낸 직후엔 본문이 비어 있다, 못 기다리면 마지막 본문을 준다
     private static String awaitBody(MvcResult result, Predicate<String> arrived) {
         long deadline = System.nanoTime() + ARRIVAL_TIMEOUT.toNanos();
         String body = body(result);
@@ -319,8 +313,7 @@ class AuctionListStreamIntegrationTest extends IntegrationTestSupport {
         return body;
     }
 
-    // 배달이 비동기라 "안 보냈다" 와 "아직 안 왔다" 가 같은 모양이다.
-    // 반드시 나가는 카드를 뒤에 흘려보내고 그것이 도착한 뒤에 본다, 구독 하나에 일꾼도 하나라 순서가 보장된다
+    // 안 보냈다와 아직 안 왔다가 같은 모양이라, 반드시 나가는 카드가 도착한 뒤에 본다
     private String afterSurelyDelivered(MvcResult opened) {
         long sentinel = liveAuction();
         auctionListStreamService.broadcastCard(sentinel);
@@ -343,8 +336,7 @@ class AuctionListStreamIntegrationTest extends IntegrationTestSupport {
         }
     }
 
-    // text/event-stream 에는 charset 이 안 붙어 getContentAsString() 이 ISO-8859-1 로 떨어진다
-    // SSE 명세가 이 미디어타입을 항상 UTF-8 로 디코딩하게 정하므로 여기서도 그렇게 읽는다
+    // text/event-stream 은 charset 이 없어도 SSE 명세상 UTF-8 로 읽는다
     private static String body(MvcResult result) {
         return new String(result.getResponse().getContentAsByteArray(), StandardCharsets.UTF_8);
     }

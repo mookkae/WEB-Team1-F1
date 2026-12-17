@@ -5,6 +5,7 @@ import com.softeer.race.auction.application.AuctionStarter;
 import com.softeer.race.auth.application.SessionService;
 import com.softeer.race.auth.presentation.support.SessionCookieFactory;
 import com.softeer.race.support.IntegrationTestSupport;
+import com.softeer.race.support.SseConnection;
 import com.softeer.race.user.domain.Role;
 import com.softeer.race.user.domain.User;
 import jakarta.servlet.http.Cookie;
@@ -12,11 +13,13 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.test.web.servlet.MvcResult;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.web.server.LocalServerPort;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 import tools.jackson.databind.node.ObjectNode;
 
+import java.net.http.HttpClient;
 import java.nio.charset.StandardCharsets;
 import java.time.LocalDateTime;
 import java.util.Set;
@@ -24,21 +27,19 @@ import java.util.TreeSet;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
-import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.request;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 /**
- * 같은 방을 조회와 방송으로 받으면 같은 모양인지, 컨트롤러에서 DB까지
- * <p>
- * 조회와 방송이 같은 값을 다른 모양으로 주면 화면이 같은 정보를 두 방법으로 읽어야 한다. 그 규칙은
- * 지금 {@code RoomView.of} 주석에만 있고 아무도 실행하지 않는다. 여기서 실행한다.
- * <p>
- * 필드 이름을 하나씩 적지 않는 것이 이 테스트의 핵심이다. 양쪽에 필드가 늘어도 계속 유효하고
- * 한쪽에만 늘면 깨진다. 다를 수 있는 것은 보는 사람 기준의 판정뿐이고, 방송은 보는 사람이
- * 정해지지 않으므로 그것들은 값이 아니라 키 자체가 없어야 한다.
+ * 같은 방을 조회와 방송으로 받으면 같은 모양인지, 필드를 하나씩 적지 않아 한쪽에만 늘면 깨진다
  */
+@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 @DisplayName("경매방 조회·방송 응답 일치 통합 테스트")
 class RoomResponseParityIntegrationTest extends IntegrationTestSupport {
+
+    @LocalServerPort
+    private int port;
+
+    private final HttpClient client = HttpClient.newHttpClient();
 
     @Autowired
     private SessionService sessionService;
@@ -49,8 +50,7 @@ class RoomResponseParityIntegrationTest extends IntegrationTestSupport {
 
     private static final LocalDateTime NOW = LocalDateTime.of(2026, 8, 3, 20, 45, 12);
 
-    // 구독은 진행 중에만 열리고 낙찰자는 마감돼야 확정된다, 한 시각으로는 두 경로를 다 탈 수 없다
-    // 진행 중에 구독을 열어 두고 시계를 마감 뒤로 옮겨, 보는 사람이 실제로 겪는 순서를 그대로 밟는다
+    // 구독은 진행 중에만 열리고 낙찰은 마감 뒤라, 구독을 열어 둔 채 시계를 마감 뒤로 옮긴다
     private static final LocalDateTime LIVE_START_AT = LocalDateTime.of(2026, 8, 3, 20, 30);
     private static final LocalDateTime END_AT = LIVE_START_AT.plusMinutes(20);
 
@@ -76,7 +76,7 @@ class RoomResponseParityIntegrationTest extends IntegrationTestSupport {
         String session = sessionService.issue(winner);
 
         // when : 진행 중에 구독을 열어 둔 채 마감을 맞고, 끊기기 직전 마지막 현황과 같은 시각의 조회를 견준다
-        MvcResult subscribed = subscribe(auctionId, session);
+        SseConnection subscribed = subscribe(auctionId, session);
 
         fixClockAt(END_AT);
         auctionCloser.close(auctionId);
@@ -92,9 +92,7 @@ class RoomResponseParityIntegrationTest extends IntegrationTestSupport {
         assertThat(broadcast.at("/winner/mine").isMissingNode()).isTrue();
         assertThat(broadcast.at("/recentBids/0/mine").isMissingNode()).isTrue();
 
-        // then 2-0 : 판매자 여부도 보는 사람 기준이라 방송에는 키가 없다
-        // 위 둘과 달리 조회에서 참인 것을 여기서 보일 수 없다, 판매자는 입찰할 수 없어 낙찰자일 수 없다
-        // 참인 경우는 RoomIntegrationTest 시나리오 6이 지킨다
+        // then 2-0 : 판매자 여부도 방송에는 키가 없다, 참인 경우는 RoomIntegrationTest 시나리오 6이 본다
         assertThat(broadcast.at("/sellerIsMine").isMissingNode()).isTrue();
 
         // then 2-1 : 차량은 방 안에서 바뀌지 않으므로 방송에 실리지 않는다, 조회가 한 번 준다
@@ -118,8 +116,7 @@ class RoomResponseParityIntegrationTest extends IntegrationTestSupport {
     }
 
     // ================= 대조 ====================
-    // 트리를 통째로 비교하지 않는다, 깨질 때 두 트리가 다르다는 것만 나와 어느 필드인지 알 수 없다
-    // 키 합집합을 돌며 경로를 달고 단정해 실패 메시지에 필드 이름이 찍히게 한다
+    // 경로를 달고 단정해 실패 메시지에 필드 이름이 찍히게 한다
     private static void assertSameTree(String path, JsonNode broadcast, JsonNode query) {
         if (query.isObject() || broadcast.isObject()) {
             for (String key : fieldUnion(broadcast, query)) {
@@ -171,8 +168,7 @@ class RoomResponseParityIntegrationTest extends IntegrationTestSupport {
     }
 
     // ================= 준비 ====================
-    // 마감 30초 안쪽에 넣으면 연장이 걸려 단계가 달라진다, 마지막 입찰을 그 밖에 둔다
-    // 확정은 진행중인 경매만 받는다, 스케줄러가 밟는 순서를 그대로 밟아 상태를 올려 둔다
+    // 마지막 입찰은 연장이 안 걸리게 마감 30초 밖에 두고, 확정을 받도록 진행중으로 올린다
     private long liveRoomBidBy(User winner, User loser) {
         long auctionId = rooms.room(users.user("최판매", Role.GENERAL), LIVE_START_AT)
                 .photos("https://cdn.race.dev/seltos-1.jpg", "https://cdn.race.dev/seltos-2.jpg")
@@ -189,11 +185,11 @@ class RoomResponseParityIntegrationTest extends IntegrationTestSupport {
     }
 
     // ================= 요청 ====================
-    private MvcResult subscribe(long auctionId, String sessionToken) throws Exception {
-        return mockMvc.perform(get("/api/auctions/{auctionId}/room/stream", auctionId)
-                        .cookie(new Cookie(SessionCookieFactory.COOKIE_NAME, sessionToken)))
-                .andExpectAll(status().isOk(), request().asyncStarted())
-                .andReturn();
+    private SseConnection subscribe(long auctionId, String sessionToken) {
+        SseConnection connection = SseConnection.openRoom(client, port, auctionId, sessionToken);
+        connection.awaitUntil(sse -> sse.contains("\"phase\""));
+
+        return connection;
     }
 
     private JsonNode queryRoom(long auctionId, String sessionToken) throws Exception {
@@ -207,11 +203,9 @@ class RoomResponseParityIntegrationTest extends IntegrationTestSupport {
         return jsonMapper.readTree(body);
     }
 
-    // SSE 는 현황 하나가 data 한 줄이다, 마지막 줄만 떼어 읽는다
-    // 구독 직후의 진행중 현황이 첫 줄이고 마감 현황이 그 뒤에 온다, 조회와 견줄 것은 뒤엣것이다
-    // text/event-stream 에는 charset 이 안 붙어 getContentAsString() 이 ISO-8859-1 로 떨어진다
-    private JsonNode lastBroadcast(MvcResult subscribed) throws Exception {
-        String body = SseBodies.awaitUntil(subscribed, sse -> sse.contains("\"phase\":\"RESULT\""));
+    // 마감 현황은 구독 직후 현황 뒤에 오므로 마지막 data 줄을 읽는다
+    private JsonNode lastBroadcast(SseConnection subscribed) {
+        String body = subscribed.awaitUntil(sse -> sse.contains("\"phase\":\"RESULT\""));
 
         String json = body.lines()
                 .filter(line -> line.startsWith("data:"))
