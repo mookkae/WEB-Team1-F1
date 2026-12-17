@@ -103,7 +103,7 @@ public class RoomStreamController implements RoomStreamApi {
         }
 
         AsyncContext async = openAsync(request, auctionId, subscription, unsubscribe);
-        subscription.attach(response.getOutputStream(), async::complete);
+        subscription.attach(response.getOutputStream(), async::complete, () -> TomcatResponses.closeNow(async));
     }
 
     private AsyncContext openAsync(HttpServletRequest request, long auctionId,

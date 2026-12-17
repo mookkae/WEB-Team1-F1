@@ -164,6 +164,10 @@ class BidBroadcastIntegrationTest extends IntegrationTestSupport {
         }
 
         @Override
+        public void closeNow() {
+        }
+
+        @Override
         public boolean isOpen() {
             return true;
         }

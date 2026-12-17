@@ -39,6 +39,11 @@ class NonBlockingRoomSubscription implements RoomSubscription, WriteListener {
 
     private volatile ServletOutputStream out;
     private volatile Runnable completeResponse;
+
+    // 붙기 전에는 버릴 응답이 없다
+    private volatile Runnable abortResponse = () -> {
+    };
+
     private volatile boolean attached;
     private volatile boolean alive = true;
     private volatile boolean closing;
@@ -60,7 +65,7 @@ class NonBlockingRoomSubscription implements RoomSubscription, WriteListener {
         this.jsonMapper = jsonMapper;
     }
 
-    void attach(ServletOutputStream out, Runnable completeResponse) {
+    void attach(ServletOutputStream out, Runnable completeResponse, Runnable abortResponse) {
         if (completed.get()) {
             completeResponse.run();
             return;
@@ -68,6 +73,7 @@ class NonBlockingRoomSubscription implements RoomSubscription, WriteListener {
 
         this.out = out;
         this.completeResponse = completeResponse;
+        this.abortResponse = abortResponse;
         out.setWriteListener(this);
     }
 
@@ -107,6 +113,21 @@ class NonBlockingRoomSubscription implements RoomSubscription, WriteListener {
 
         mailbox.requestClose();
         startDrain();
+    }
+
+    // 멈춘 구독만 고르면 판정 뒤에 멈추는 구독이 샌다
+    @Override
+    public void closeNow() {
+        closing = true;
+        alive = false;
+
+        // 끝난 응답은 컨테이너가 다른 요청에 다시 쓴다
+        if (completed.get()) {
+            return;
+        }
+
+        abortResponse.run();
+        complete();
     }
 
     @Override

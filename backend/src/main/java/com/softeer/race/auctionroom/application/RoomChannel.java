@@ -53,7 +53,7 @@ public interface RoomChannel {
     Set<Long> subscribedRooms();
 
     /**
-     * 열려 있는 방 전부의 구독을 끝낸다, 서버가 내려갈 때 부른다
+     * 열려 있는 방 전부의 구독을 남은 것을 기다리지 않고 끝낸다, 서버가 내려갈 때 부른다
      */
     void closeAll();
 
