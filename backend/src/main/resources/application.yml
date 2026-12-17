@@ -93,11 +93,3 @@ race:
     # 목록은 기다리는 쓰기라 일꾼 상한이 곧 목록 스트림 상한이다, 피크 동시 접속 약 285명 기준
     broadcast-core-workers: 32
     broadcast-workers: 300
-server:
-  tomcat:
-    # 막힌 소켓 쓰기의 시한이기도 하다
-    # 늘리면 종료가 배포 유예 20초를 넘고, 3초 아래면 패킷 두 번 잃은 요청이 끊긴다
-    # 업로드는 S3 로 바로 가서 요청 본문이 작다
-    connection-timeout: 5s
-    # 따로 두지 않으면 연결 타임아웃을 따라 5초가 된다, 유휴 연결 재사용은 지금처럼 60초로 둔다
-    keep-alive-timeout: 60s
