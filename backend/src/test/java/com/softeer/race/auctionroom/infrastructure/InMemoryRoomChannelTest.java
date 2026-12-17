@@ -286,8 +286,21 @@ class InMemoryRoomChannelTest {
     }
 
     @Test
-    @DisplayName("전부 끊으면 열려 있던 방들의 구독이 모두 끝난다")
-    void closeAllEndsEveryRoom() {
+    @DisplayName("방을 끊을 때는 밀린 것을 버리지 않는다")
+    void closeRoomUsesOrdinaryClose() {
+        FakeSubscription subscription = new FakeSubscription();
+        channel.subscribe(AUCTION, subscription);
+
+        channel.closeRoom(AUCTION);
+
+        // 마감 현황을 버리면 결과 화면의 근거가 사라진다
+        assertThat(subscription.closedByServer).isTrue();
+        assertThat(subscription.closedNow).isFalse();
+    }
+
+    @Test
+    @DisplayName("전부 끊으면 열려 있던 방들의 구독이 모두 기다리지 않고 끝난다")
+    void closeAllEndsEveryRoomWithoutWaiting() {
         FakeSubscription here = new FakeSubscription();
         FakeSubscription there = new FakeSubscription();
         channel.subscribe(AUCTION, here);
@@ -295,8 +308,9 @@ class InMemoryRoomChannelTest {
 
         channel.closeAll();
 
-        assertThat(here.closedByServer).isTrue();
-        assertThat(there.closedByServer).isTrue();
+        // 앱이 내려갈 때다, 밀린 것을 기다리면 안 읽는 구독이 우아한 종료를 붙잡는다
+        assertThat(here.closedNow).isTrue();
+        assertThat(there.closedNow).isTrue();
         assertThat(channel.subscribedRooms()).isEmpty();
     }
 
@@ -477,6 +491,7 @@ class InMemoryRoomChannelTest {
         private boolean open = true;
         private boolean closeOnPing;
         private boolean closedByServer;
+        private boolean closedNow;
 
         FakeSubscription() {
             this(VIEWER_SERIAL.incrementAndGet(), () -> {
@@ -535,6 +550,13 @@ class InMemoryRoomChannelTest {
         @Override
         public void close() {
             closedByServer = true;
+            open = false;
+            onClose.run();
+        }
+
+        @Override
+        public void closeNow() {
+            closedNow = true;
             open = false;
             onClose.run();
         }

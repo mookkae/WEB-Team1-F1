@@ -25,7 +25,6 @@ public class RoomStreamShutdown implements SmartLifecycle {
         running = true;
     }
 
-    // 이 시점에는 배달 일꾼이 이미 멈춰 있어 끝내기가 거절되고, 그러면 구독이 부른 자리에서 마저 돌린다
     @Override
     public void stop() {
         roomChannel.closeAll();

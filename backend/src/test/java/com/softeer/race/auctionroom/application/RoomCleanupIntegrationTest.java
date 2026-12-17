@@ -256,10 +256,6 @@ class RoomCleanupIntegrationTest extends IntegrationTestSupport {
             return received;
         }
 
-        RoomState lastState() {
-            return received.getLast();
-        }
-
         int lastViewerCount() {
             return viewerCounts.getLast().viewerCount();
         }
@@ -280,6 +276,11 @@ class RoomCleanupIntegrationTest extends IntegrationTestSupport {
         public void close() {
             closedByServer = true;
             open = false;
+        }
+
+        @Override
+        public void closeNow() {
+            close();
         }
 
         @Override

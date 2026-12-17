@@ -14,6 +14,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Consumer;
 
 @Component
 public class InMemoryRoomChannel implements RoomChannel {
@@ -154,19 +155,23 @@ public class InMemoryRoomChannel implements RoomChannel {
     // 순회를 여기 둔다, 밖에서 돌면 그사이 새로 생긴 방을 놓친다
     @Override
     public void closeAll() {
-        subscribedRooms().forEach(this::closeRoom);
+        subscribedRooms().forEach(auctionId -> endRoom(auctionId, RoomSubscription::closeNow));
     }
 
     @Override
     public void closeRoom(long auctionId) {
-        // 명부에서 먼저 뺀다, 끝난 연결이 해제 콜백으로 돌아왔을 때 방이 비어 있어야 갱신이 돌지 않는다
+        endRoom(auctionId, RoomSubscription::close);
+    }
+
+    // 명부에서 먼저 뺀다, 끝난 연결이 해제 콜백으로 돌아왔을 때 방이 비어 있어야 갱신이 돌지 않는다
+    private void endRoom(long auctionId, Consumer<RoomSubscription> end) {
         Set<RoomSubscription> subscriptions = subscriptionsByRoom.remove(auctionId);
 
         if (subscriptions == null) {
             return;
         }
 
-        subscriptions.forEach(RoomSubscription::close);
+        subscriptions.forEach(end);
     }
 
     // 상대가 사라진 구독을 걷어낸다, 명부에서 빼기만 하면 그 응답은 아무도 끝내지 않아 만료까지 산다

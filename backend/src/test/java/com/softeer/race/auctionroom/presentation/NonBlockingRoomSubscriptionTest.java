@@ -15,7 +15,9 @@ import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
 import java.time.LocalDateTime;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Deque;
 import java.util.List;
 import java.util.concurrent.Executor;
 import java.util.regex.Matcher;
@@ -131,16 +133,80 @@ class NonBlockingRoomSubscriptionTest {
 
         // when
         subscription.close();
-        subscription.attach(output, output::complete);
+        subscription.attach(output, output::complete, output::abort);
 
         // then : 붙자마자 끝낸다, 안 그러면 응답이 만료(90분)까지 열린 채 남는다
         assertThat(ended).containsExactly("ended");
         assertThat(output.completedCount()).isOne();
     }
 
+    @Test
+    @DisplayName("멈춤 표시가 없던 구독도 내려갈 때 바로 끝난다")
+    void closeNowEndsSubscriptionThatWasNotParked() {
+        // given : 마지막 쓰기는 자리가 있을 때 끝났고, 그 flush 가 남긴 바이트로 통이 찼다, 아직 다시 묻지 않아 멈춤 표시가 없다
+        FakeOutput output = new FakeOutput();
+        NonBlockingRoomSubscription subscription = attached(output);
+        List<String> ended = new ArrayList<>();
+        subscription.onEnded(() -> ended.add("ended"));
+        subscription.send(stateAt(100L));
+        output.fill();
+
+        // when
+        subscription.closeNow();
+
+        // then : 평소 끝내기로 보내면 마지막 쓰기에서 멈춘 채 아무도 끝내지 않는다
+        assertThat(output.completedCount()).isOne();
+        assertThat(ended).containsExactly("ended");
+    }
+
+    @Test
+    @DisplayName("일꾼이 차례를 쥔 채 줄에 서 있어도 내려갈 때 바로 끝난다")
+    void closeNowEndsSubscriptionWhoseDrainIsQueued() {
+        // given : 현황을 맡겨 drain 이 일꾼 줄에 섰다, 그사이 통이 찼다
+        ManualExecutor workers = new ManualExecutor();
+        FakeOutput output = new FakeOutput();
+        NonBlockingRoomSubscription subscription = attached(output, workers);
+        workers.runAll();
+        List<String> ended = new ArrayList<>();
+        subscription.onEnded(() -> ended.add("ended"));
+        subscription.send(stateAt(100L));
+        output.fill();
+
+        // when : 내려간다, 닫힘 이벤트에 일꾼 풀은 shutdown() 이라 줄에 선 일은 그 뒤에도 돈다
+        subscription.closeNow();
+        workers.runAll();
+
+        // then : 평소 끝내기로 보내면 줄에 선 drain 이 끝내기 요청까지 집어 든 채 멈춘다
+        assertThat(output.completedCount()).isOne();
+        assertThat(ended).containsExactly("ended");
+    }
+
+    @Test
+    @DisplayName("이미 끝난 구독은 내려갈 때 응답을 건드리지 않는다")
+    void closeNowLeavesEndedResponseAlone() {
+        // given : 쓰기 오류로 이미 끝났다
+        FakeOutput output = new FakeOutput();
+        NonBlockingRoomSubscription subscription = attached(output);
+        List<String> ended = new ArrayList<>();
+        subscription.onEnded(() -> ended.add("ended"));
+        output.fail(new IOException("끊김"));
+
+        // when
+        subscription.closeNow();
+
+        // then : 끝난 응답에 버리기를 보내면 그 자리를 다시 쓴 다른 요청이 끊긴다
+        assertThat(output.abortedCount()).isZero();
+        assertThat(output.completedCount()).isOne();
+        assertThat(ended).containsExactly("ended");
+    }
+
     private static NonBlockingRoomSubscription attached(FakeOutput output) {
-        NonBlockingRoomSubscription subscription = new NonBlockingRoomSubscription(AUCTION, VIEWER, DIRECT, JSON);
-        subscription.attach(output, output::complete);
+        return attached(output, DIRECT);
+    }
+
+    private static NonBlockingRoomSubscription attached(FakeOutput output, Executor workers) {
+        NonBlockingRoomSubscription subscription = new NonBlockingRoomSubscription(AUCTION, VIEWER, workers, JSON);
+        subscription.attach(output, output::complete, output::abort);
         // 컨테이너는 리스너를 건 뒤 한 번 onWritePossible 을 부른다
         output.becomeWritable();
 
@@ -154,6 +220,24 @@ class NonBlockingRoomSubscriptionTest {
                 new BidCounts(1, 1), null, List.of());
     }
 
+    // 맡긴 일을 테스트가 부를 때까지 줄에 세워 둔다, 일꾼이 차례를 쥔 채 아직 안 돈 순간을 만든다
+    @NullMarked
+    private static final class ManualExecutor implements Executor {
+
+        private final Deque<Runnable> queue = new ArrayDeque<>();
+
+        @Override
+        public void execute(Runnable command) {
+            queue.add(command);
+        }
+
+        void runAll() {
+            while (!queue.isEmpty()) {
+                queue.poll().run();
+            }
+        }
+    }
+
     // 소켓처럼 굴되 자리가 찼는지를 테스트가 정한다, 자리가 없는데 쓰면 Tomcat 처럼 던진다
     @NullMarked
     private static final class FakeOutput extends ServletOutputStream {
@@ -162,6 +246,7 @@ class NonBlockingRoomSubscriptionTest {
         private boolean ready = true;
         private WriteListener listener;
         private int completed;
+        private int aborted;
 
         @Override
         public boolean isReady() {
@@ -217,6 +302,15 @@ class NonBlockingRoomSubscriptionTest {
 
         int completedCount() {
             return completed;
+        }
+
+        // 컨테이너가 남은 바이트를 버리고 연결을 닫았다
+        void abort() {
+            aborted++;
+        }
+
+        int abortedCount() {
+            return aborted;
         }
 
         String text() {

@@ -239,6 +239,11 @@ class AuctionPhaseBroadcastIntegrationTest extends IntegrationTestSupport {
         }
 
         @Override
+        public void closeNow() {
+            close();
+        }
+
+        @Override
         public boolean isOpen() {
             return receivedWhenClosed < 0;
         }
