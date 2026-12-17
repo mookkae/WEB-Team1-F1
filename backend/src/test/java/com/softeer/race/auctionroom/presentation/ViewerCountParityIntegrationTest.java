@@ -3,35 +3,34 @@ package com.softeer.race.auctionroom.presentation;
 import com.softeer.race.auth.application.SessionService;
 import com.softeer.race.auth.presentation.support.SessionCookieFactory;
 import com.softeer.race.support.IntegrationTestSupport;
+import com.softeer.race.support.SseConnection;
 import com.softeer.race.user.domain.Role;
 import jakarta.servlet.http.Cookie;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.web.server.LocalServerPort;
 
+import java.net.http.HttpClient;
 import java.time.LocalDateTime;
 
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
-import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.request;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 /**
- * 목록 카드와 경매방이 같은 시청자 수를 보이는지, 컨트롤러에서 DB까지
- * <p>
- * 단위테스트로는 볼 수 없다. 이 규칙의 전부가 두 화면이 같은 채널 하나를 나눠 쓴다는 것인데,
- * 채널을 목으로 끼우면 그 공유가 사라져 무엇을 넣든 통과한다. 구독도 SSE 컨트롤러가 실제로
- * 열어야 세어지므로 서비스만 불러서는 만들 수 없다.
- * <p>
- * 규칙은 {@code AuctionListService.toCard} 주석에만 있고 아무도 실행하지 않는다. 목록은 단계를 보고
- * 0을 내리는 갈래를 따로 갖고 있어 어긋날 자리가 실제로 있다.
- * <p>
- * 창을 둘 여는 것이 이 테스트의 핵심이다. 하나만 열면 구독을 세든 사람을 세든 답이 1로 같아
- * 두 화면이 서로 다른 단위를 쓰고 있어도 통과한다.
+ * 목록 카드와 경매방이 같은 시청자 수를 보이는지, 두 화면이 채널 하나를 나눠 써서 목으로는 볼 수 없다
  */
+@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 @DisplayName("목록·경매방 시청자 수 일치 통합 테스트")
 class ViewerCountParityIntegrationTest extends IntegrationTestSupport {
+
+    @LocalServerPort
+    private int port;
+
+    private final HttpClient client = HttpClient.newHttpClient();
 
     @Autowired
     private SessionService sessionService;
@@ -56,16 +55,14 @@ class ViewerCountParityIntegrationTest extends IntegrationTestSupport {
         subscribe(auctionId, session);
         subscribe(auctionId, session);
 
-        // when & then 1 : 경매방은 연결이 둘이어도 사람 하나로 센다
-        // 조회는 접속이 아니라서 이 요청 자체는 수를 늘리지 않는다
+        // when & then 1 : 경매방은 연결이 둘이어도 사람 하나로 센다, 조회는 접속이 아니다
         mockMvc.perform(get("/api/auctions/{auctionId}/room", auctionId)
                         .cookie(sessionCookie(session)))
                 .andExpectAll(
                         status().isOk(),
                         jsonPath("$.viewerCount").value(1));
 
-        // then 2 : 목록도 같은 수를 보인다, 어긋나면 같은 경매가 두 화면에서 다르게 보인다
-        // 방이 하나뿐임을 먼저 못 박는다, 안 그러면 아래 카드가 그 방인지 알 수 없다
+        // then 2 : 목록도 같은 수다, 방이 하나뿐임을 먼저 못 박아 카드가 그 방임을 보장한다
         mockMvc.perform(get("/api/auctions"))
                 .andExpectAll(
                         status().isOk(),
@@ -107,11 +104,10 @@ class ViewerCountParityIntegrationTest extends IntegrationTestSupport {
     }
 
     // ================= 요청 ====================
-    // 같은 쿠키로 두 번 연다, 창 둘이 한 사람이라는 것이 이 테스트가 세우는 상황이다
-    private void subscribe(long auctionId, String sessionToken) throws Exception {
-        mockMvc.perform(get("/api/auctions/{auctionId}/room/stream", auctionId)
-                        .cookie(sessionCookie(sessionToken)))
-                .andExpectAll(status().isOk(), request().asyncStarted());
+    // 창 둘이 한 사람이라 같은 쿠키로 연다, 첫 현황이 와야 명부에 오른 것이다
+    private void subscribe(long auctionId, String sessionToken) {
+        SseConnection connection = SseConnection.openRoom(client, port, auctionId, sessionToken);
+        connection.awaitUntil(sse -> sse.contains("\"phase\""));
     }
 
     private static Cookie sessionCookie(String sessionToken) {
