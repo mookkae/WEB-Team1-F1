@@ -35,7 +35,7 @@ public class RoomBroadcastConfig {
         executor.setThreadNamePrefix("room-broadcast-");
 
         // 종료는 기본 동작에 맡긴다, 컨텍스트가 닫히면 새 작업을 거부하고 돌던 작업만 끝낸 뒤 내려간다
-        // 거부된 뒤에 오는 끝내기는 SseRoomSubscription 이 부른 자리에서 마저 돌린다
+        // 거부된 뒤에 오는 끝내기는 NonBlockingRoomSubscription 이 부른 자리에서 마저 돌린다
         return executor;
     }
 
