@@ -35,26 +35,26 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 /**
  * 앱이 내려갈 때의 경매방 연결
- * 시나리오 1 : 안 읽는 연결의 통이 찬 채 내려감 -> 우아한 종료가 그 응답을 기다리지 않고 곧바로 끝난다.
- * 남은 바이트를 기다리면 우아한 종료가 쓰기 시한까지 그 응답을 붙잡아 배포 유예를 넘긴다.
+ * 시나리오 1 : 안 읽는 연결의 통이 찬 채 내려감 -> 우아한 종료가 곧바로 끝난다.
+ * 시나리오 2 : 방을 닫은 직후 내려감 -> 우아한 종료가 곧바로 끝난다.
  */
-// 우아한 종료를 부른 서버는 다시 못 쓴다, 다른 테스트가 이 컨텍스트를 받지 않게 버린다
+// 우아한 종료를 부른 서버는 다시 못 씀, 테스트마다 버림
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
-@DirtiesContext
+@DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_EACH_TEST_METHOD)
 @DisplayName("경매방 종료 통합 테스트")
 class RoomStreamShutdownIntegrationTest extends IntegrationTestSupport {
 
     private static final LocalDateTime NOW = LocalDateTime.of(2026, 8, 3, 20, 45, 12);
 
-    // 구독하면 첫 현황이 시작가를 싣는다, 밀어 넣는 현황이 이보다 낮으면 사서함이 낡았다고 모두 버린다
+    // 첫 현황이 시작가, 이보다 낮으면 낡았다고 버려짐
     private static final long START_PRICE = 10_000_000L;
 
-    // 이 시간 동안 현황을 밀어 넣으면 받기 버퍼와 Tomcat 쓰기 버퍼가 찬다
+    // 받기 버퍼와 Tomcat 쓰기 버퍼가 차는 시간
     private static final long FILL_MILLIS = 2_000L;
 
     private static final long SUBSCRIBE_WAIT_MILLIS = 5_000L;
 
-    // 버리면 곧바로 끝나고, 기다리면 쓰기 시한 전에는 안 끝난다
+    // 버리면 곧바로, 기다리면 쓰기 시한까지 안 끝남
     private static final long SHUTDOWN_WAIT_SECONDS = 5L;
 
     @LocalServerPort
@@ -72,41 +72,72 @@ class RoomStreamShutdownIntegrationTest extends IntegrationTestSupport {
     @Test
     @DisplayName("시나리오 1 : 안 읽는 연결의 통이 찬 채 내려감 -> 우아한 종료가 곧바로 끝난다")
     void unreadConnectionDoesNotHoldGracefulShutdown() throws Exception {
-        // given : 받기 버퍼를 아주 작게 잡고 한 바이트도 읽지 않는 연결, 그 통이 찰 때까지 현황을 밀어 넣었다
+        // given : 통이 찬 안 읽는 연결
         fixClockAt(NOW);
         long auctionId = rooms.room(users.user("박판매", Role.GENERAL), NOW.minusMinutes(15))
                 .startPrice(START_PRICE)
                 .create();
         String sessionToken = sessionService.issue(users.user("안읽음", Role.DEALER));
 
-        try (Socket unread = new Socket()) {
-            unread.setReceiveBufferSize(1024);
-            unread.connect(new InetSocketAddress("localhost", port));
-            OutputStream request = unread.getOutputStream();
-            request.write(("GET /api/auctions/%d/room/stream HTTP/1.1\r\nHost: localhost\r\n"
-                    + "Accept: text/event-stream\r\nCookie: %s=%s\r\n\r\n")
-                    .formatted(auctionId, SessionCookieFactory.COOKIE_NAME, sessionToken)
-                    .getBytes(StandardCharsets.UTF_8));
-            request.flush();
-            awaitSubscribed(auctionId);
-            fill(auctionId);
-
-            // when : RoomStreamShutdown 이 정지 단계에서 부르는 것과 같은 순서다, 방을 끊고 우아한 종료
+        try (Socket unread = openFilledUnread(auctionId, sessionToken)) {
+            // when : RoomStreamShutdown 정지 단계와 같은 순서
             roomChannel.closeAll();
-            AtomicReference<GracefulShutdownResult> result = new AtomicReference<>();
-            CountDownLatch finished = new CountDownLatch(1);
-            Objects.requireNonNull(webServerContext.getWebServer()).shutDownGracefully(outcome -> {
-                result.set(outcome);
-                finished.countDown();
-            });
+            GracefulShutdownResult result = shutDownGracefully();
 
-            // then : 진행 중인 요청이 없어 우아한 종료가 스스로 끝난다
-            assertThat(finished.await(SHUTDOWN_WAIT_SECONDS, TimeUnit.SECONDS)).isTrue();
-            assertThat(result.get()).isEqualTo(GracefulShutdownResult.IDLE);
+            // then : 진행 중인 요청 없음
+            assertThat(result).isEqualTo(GracefulShutdownResult.IDLE);
         }
     }
 
-    // 현재가를 올려 사서함이 낡았다고 버리지 않게 한다
+    @Test
+    @DisplayName("시나리오 2 : 방을 닫은 직후 내려감 -> 우아한 종료가 곧바로 끝난다")
+    void unreadConnectionOfClosedRoomDoesNotHoldGracefulShutdown() throws Exception {
+        // given : 통이 찬 안 읽는 연결, 방 닫음
+        fixClockAt(NOW);
+        long auctionId = rooms.room(users.user("박판매", Role.GENERAL), NOW.minusMinutes(15))
+                .startPrice(START_PRICE)
+                .create();
+        String sessionToken = sessionService.issue(users.user("안읽음", Role.DEALER));
+
+        try (Socket unread = openFilledUnread(auctionId, sessionToken)) {
+            // 명부에서 빠졌지만 마지막 프레임을 못 넣어 안 끝남
+            roomChannel.closeRoom(auctionId);
+
+            // when
+            roomChannel.closeAll();
+            GracefulShutdownResult result = shutDownGracefully();
+
+            // then : 명부에서 빠져도 안 끝난 연결은 끝냄
+            assertThat(result).isEqualTo(GracefulShutdownResult.IDLE);
+        }
+    }
+
+    // 받기 버퍼가 작고 읽지 않는 연결, 통이 찰 때까지 채움
+    private Socket openFilledUnread(long auctionId, String sessionToken) throws Exception {
+        Socket unread = new Socket();
+        unread.setReceiveBufferSize(1024);
+        unread.connect(new InetSocketAddress("localhost", port));
+        OutputStream request = unread.getOutputStream();
+        request.write(("GET /api/auctions/%d/room/stream HTTP/1.1\r\nHost: localhost\r\n"
+                + "Accept: text/event-stream\r\nCookie: %s=%s\r\n\r\n")
+                .formatted(auctionId, SessionCookieFactory.COOKIE_NAME, sessionToken)
+                .getBytes(StandardCharsets.UTF_8));
+        request.flush();
+        awaitSubscribed(auctionId);
+        fill(auctionId);
+
+        return unread;
+    }
+
+    private void awaitSubscribed(long auctionId) throws InterruptedException {
+        Instant deadline = Instant.now().plusMillis(SUBSCRIBE_WAIT_MILLIS);
+
+        while (roomChannel.viewerCount(auctionId) == 0 && Instant.now().isBefore(deadline)) {
+            Thread.sleep(20L);
+        }
+    }
+
+    // 현재가를 올려야 낡았다고 안 버려짐
     private void fill(long auctionId) throws InterruptedException {
         Instant deadline = Instant.now().plusMillis(FILL_MILLIS);
         long raise = 0;
@@ -117,7 +148,7 @@ class RoomStreamShutdownIntegrationTest extends IntegrationTestSupport {
         }
     }
 
-    // 최근 호가 20건을 실어 한 장을 크게 만든다, 작은 현황으로는 버퍼가 차기 전에 시간이 끝난다
+    // 한 장을 크게, 작으면 버퍼가 차기 전에 시간이 끝남
     private static RoomState bigStateAt(long auctionId, long price) {
         List<RecentBid> recentBids = IntStream.range(0, 20)
                 .mapToObj(i -> new RecentBid(i, "김민현", Role.DEALER, price, NOW))
@@ -127,11 +158,16 @@ class RoomStreamShutdownIntegrationTest extends IntegrationTestSupport {
                 new BidCounts(20, 1), null, recentBids);
     }
 
-    private void awaitSubscribed(long auctionId) throws InterruptedException {
-        Instant deadline = Instant.now().plusMillis(SUBSCRIBE_WAIT_MILLIS);
+    // 정해 둔 시간 안에 안 끝나면 널이다
+    private GracefulShutdownResult shutDownGracefully() throws InterruptedException {
+        AtomicReference<GracefulShutdownResult> result = new AtomicReference<>();
+        CountDownLatch finished = new CountDownLatch(1);
+        Objects.requireNonNull(webServerContext.getWebServer()).shutDownGracefully(outcome -> {
+            result.set(outcome);
+            finished.countDown();
+        });
+        finished.await(SHUTDOWN_WAIT_SECONDS, TimeUnit.SECONDS);
 
-        while (roomChannel.viewerCount(auctionId) == 0 && Instant.now().isBefore(deadline)) {
-            Thread.sleep(20L);
-        }
+        return result.get();
     }
 }
