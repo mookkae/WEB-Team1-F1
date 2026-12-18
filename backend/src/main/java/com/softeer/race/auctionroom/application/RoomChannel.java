@@ -9,57 +9,51 @@ import java.util.Set;
 public interface RoomChannel {
 
     /**
-     * 구독을 방에 등록한다, 같은 구독을 두 번 등록해도 하나다
+     * 방에 등록, 같은 구독은 두 번 해도 하나
      */
     void subscribe(long auctionId, RoomSubscription subscription);
 
     /**
-     * 구독을 방에서 뺀다, 두 번 빼도 명부는 같고 실제로 뺀 호출만 참을 돌려준다
+     * 방에서 뺌, 실제로 뺀 호출만 참
      */
-    // 걷어내기가 먼저 빼 간 뒤에 해제 콜백이 돌아오므로, 호출자는 자기가 뺀 것인지 알아야
-    // 갱신을 두 번 돌리지 않는다
+    // 걷어내기가 먼저 뺄 수 있어 답으로 갱신 중복을 막음
     boolean unsubscribe(long auctionId, RoomSubscription subscription);
 
     /**
-     * 방을 보고 있는 사람 수, 한 사람이 창을 여럿 열어도 하나로 센다
+     * 방의 사람 수, 창 여럿은 한 사람
      */
     int viewerCount(long auctionId);
 
     /**
-     * 방을 보고 있는 사람 수를 순번과 함께 읽는다, 세는 것과 번호를 매기는 것이 한 번에 일어난다
+     * 사람 수를 순번과 한 번에 읽음
      */
-    // 나누면 두 스레드가 각자 센 뒤 순서가 뒤집혀, 늦게 도착한 낡은 수가 화면에 남는다
+    // 나누면 순서가 뒤집혀 낡은 수가 화면에 남음
     ViewerCount readViewerCount(long auctionId);
 
     /**
-     * 구독이 있는 방마다의 사람 수, 아무도 없는 방은 담기지 않는다
+     * 방마다 사람 수, 빈 방은 빠짐
      */
-    // 목록이 subscribedRooms 로 훑고 방마다 세면 경매방의 정리용 순회 수단을 밖에서 쓰게 된다
+    // 목록이 subscribedRooms로 세면 정리용 순회를 밖에서 쓰게 됨
     Map<Long, Integer> viewerCountByRoom();
 
     /**
-     * 방의 모든 구독에 한 건 전송, 닫힌 구독은 순회가 끝난 뒤 걷어낸다
+     * 방 전원에 한 건, 닫힌 구독은 순회 뒤 걷어냄
      */
     void broadcast(long auctionId, RoomMessage message);
 
     /**
-     * 닫힌 구독을 걷어내고, 사람 수가 줄어든 방을 돌려준다(방송이 걷어낸 방 포함)
+     * 닫힌 구독을 걷어내고 사람 수가 준 방을 돌려줌(방송이 걷어낸 방 포함)
      */
     Set<Long> sweepClosed();
 
     /**
-     * 구독이 등록된 방의 식별자, 아직 걷히지 않은 죽은 구독도 방을 목록에 남긴다
+     * 구독이 있는 방, 안 걷힌 죽은 구독도 남김
      */
     Set<Long> subscribedRooms();
 
     /**
-     * 열려 있는 방 전부의 구독을 남은 것을 기다리지 않고 끝낸다, 서버가 내려갈 때 부른다
+     * 방 전원을 서버가 끝냄, 명부를 먼저 비워 갱신이 안 돎
      */
-    void closeAll();
-
-    /**
-     * 방의 모든 구독을 서버가 끝낸다, 명부에서 먼저 빼므로 끝내는 동안 갱신이 돌지 않는다
-     */
-    // 돌아온 시점에 연결이 다 끝나 있지는 않다, 구독마다 맡겨 둔 것을 내보낸 뒤에 끝난다
+    // 돌아와도 연결은 맡긴 것을 내보낸 뒤에 끝남
     void closeRoom(long auctionId);
 }

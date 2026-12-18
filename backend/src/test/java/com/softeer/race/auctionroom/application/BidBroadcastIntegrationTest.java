@@ -19,14 +19,14 @@ import java.util.concurrent.atomic.AtomicLong;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-// 입찰이 방을 갱신하는 경로만 본다, 입찰 자체의 계약은 BidIntegrationTest 가 컨트롤러부터 관통해 확인한다
+// 입찰이 방을 갱신하는 경로만, 입찰 계약은 BidIntegrationTest
 @DisplayName("입찰 브로드캐스트 통합 테스트")
 @Sql("/sql/bid-increment-bands.sql")
 class BidBroadcastIntegrationTest extends IntegrationTestSupport {
 
     private static final LocalDateTime NOW = LocalDateTime.of(2026, 8, 3, 20, 45, 12);
 
-    // 시더 기본 시작가와 이 가격대의 상승가, 첫 입찰도 시작가 + 상승가 배수면 성립한다
+    // 시더 기본 시작가와 상승가, 첫 입찰도 시작가 + 상승가 배수
     private static final long START_PRICE = 10_000_000L;
     private static final long INCREMENT = 50_000L;
     private static final long BID_AMOUNT = START_PRICE + INCREMENT;
@@ -49,7 +49,7 @@ class BidBroadcastIntegrationTest extends IntegrationTestSupport {
         fixClockAt(NOW);
     }
 
-    // 채널은 테이블이 아니라 컨텍스트에 남으므로 정리 훅이 지워 주지 않는다
+    // 채널은 컨텍스트에 남아 정리 훅이 안 지움
     @AfterEach
     void leaveRoom() {
         roomChannel.unsubscribe(auctionId, watcher);
@@ -58,19 +58,19 @@ class BidBroadcastIntegrationTest extends IntegrationTestSupport {
     @Test
     @DisplayName("시나리오 1 : 입찰이 성립하면 보고 있던 사람의 현황이 갱신된다")
     void bidReachesWatchers() {
-        // given : 진행 중인 방을 한 사람이 보고 있다, 들어올 때 받은 첫 현황은 아직 시작가다
+        // given : 진행 중 방을 한 사람이 봄, 첫 현황은 시작가
         auctionId = liveRoom();
         roomStreamService.subscribe(auctionId, watcher);
 
-        // 첫 현황은 입찰 전이라, 아래 현황이 입찰에서 온 것임이 집계로 갈린다
+        // 첫 현황은 입찰 전이라 입찰에서 온 현황과 갈림
         assertThat(watcher.received()).hasSize(1);
         assertThat(watcher.lastState().bidCounts().bidCount()).isZero();
 
-        // when : 다른 사람이 입찰한다
+        // when : 다른 사람이 입찰
         User bidder = users.user("김입찰", Role.DEALER);
         bidService.place(auctionId, bidder.getId(), BID_AMOUNT);
 
-        // then : 다시 조회하지 않았는데 갱신된 현황이 흘러 들어간다
+        // then : 조회 없이 갱신된 현황을 받음
         RoomState last = watcher.lastState();
 
         assertThat(last.currentPrice()).isEqualTo(BID_AMOUNT);
@@ -81,19 +81,19 @@ class BidBroadcastIntegrationTest extends IntegrationTestSupport {
     @Test
     @DisplayName("시나리오 2 : 마감 직전 입찰로 연장되면 밀린 마감도 함께 나간다")
     void extendedDeadlineReachesWatchers() {
-        // given : 마감이 10초 남은 방을 한 사람이 보고 있다
+        // given : 마감 10초 전 방을 한 사람이 봄
         auctionId = closingRoom();
         roomStreamService.subscribe(auctionId, watcher);
 
-        // 첫 현황은 밀리기 전 마감이라, 밀린 마감이 입찰에서 온 것임이 갈린다
+        // 첫 현황은 밀리기 전 마감이라 밀린 마감과 갈림
         assertThat(watcher.received()).hasSize(1);
         assertThat(watcher.lastState().endAt()).isNotEqualTo(NOW.plusSeconds(30));
 
-        // when : 소프트 클로즈 임계 안에서 입찰이 들어온다
+        // when : 소프트 클로즈 임계 안 입찰
         User bidder = users.user("김입찰", Role.DEALER);
         bidService.place(auctionId, bidder.getId(), BID_AMOUNT);
 
-        // then : 밀린 마감이 현황에 실려 나간다, 다시 조회하지 않았는데 화면이 안다
+        // then : 밀린 마감이 현황에 실림
         assertThat(watcher.lastState().endAt()).isEqualTo(NOW.plusSeconds(30));
     }
 
@@ -101,35 +101,35 @@ class BidBroadcastIntegrationTest extends IntegrationTestSupport {
     @Transactional
     @DisplayName("시나리오 3 : 입찰이 롤백되면 방송도 나가지 않는다")
     void rolledBackBidIsNotBroadcast() {
-        // given : 진행 중인 방을 한 사람이 보고 있다
+        // given : 진행 중 방을 한 사람이 봄
         auctionId = liveRoom();
         roomStreamService.subscribe(auctionId, watcher);
         int beforeBid = watcher.received().size();
 
-        // when : 이 메서드의 트랜잭션 안에서 입찰한다, 테스트가 끝나며 롤백된다
+        // when : 테스트 트랜잭션 안에서 입찰, 끝나며 롤백
         User bidder = users.user("김입찰", Role.DEALER);
         bidService.place(auctionId, bidder.getId(), BID_AMOUNT);
 
-        // then : 없던 일이 될 입찰은 방에 나가지 않아야 한다
+        // then : 롤백될 입찰은 방에 안 나감
         assertThat(watcher.received()).hasSize(beforeBid);
     }
 
-    // 마감 30초 임계 밖이라 이 방의 입찰은 마감을 밀지 않는다
+    // 마감 30초 임계 밖, 입찰이 마감을 안 밂
     private long liveRoom() {
         return rooms.room(users.user("박판매", Role.GENERAL), NOW.minusMinutes(15))
                 .create();
     }
 
-    // 마감이 10초 남아 소프트 클로즈 임계(30초) 안이다, 입찰이 마감을 NOW + 30초로 민다
+    // 마감 10초 전, 임계(30초) 안이라 입찰이 마감을 NOW + 30초로 밂
     private long closingRoom() {
         return rooms.room(users.user("박판매", Role.GENERAL), NOW.minusMinutes(20).plusSeconds(10))
                 .create();
     }
 
-    // 받은 현황만 기록하면 되는 구독, 끊김은 이 테스트가 보지 않는다
+    // 받은 현황만 기록, 끊김은 안 봄
     private static final class RecordingSubscription implements RoomSubscription {
 
-        // 이 테스트는 사람이 몇인지 보지 않는다, 서로 다른 사람이기만 하면 된다
+        // 사람 수는 안 봄, 서로 다른 사람이면 됨
         private static final AtomicLong VIEWER_SERIAL = new AtomicLong();
 
         private final List<RoomState> received = new ArrayList<>();
@@ -161,10 +161,6 @@ class BidBroadcastIntegrationTest extends IntegrationTestSupport {
 
         @Override
         public void close() {
-        }
-
-        @Override
-        public void closeNow() {
         }
 
         @Override
