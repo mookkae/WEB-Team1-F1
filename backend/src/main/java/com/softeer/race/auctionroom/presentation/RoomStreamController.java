@@ -12,6 +12,7 @@ import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -31,10 +32,6 @@ import java.util.concurrent.atomic.AtomicBoolean;
 @RequestMapping("/api/auctions")
 public class RoomStreamController implements RoomStreamApi {
 
-    // 보통 경매는 이 안에 끝난다(방 30분 + 경매 20분 + 연장)
-    // 연장 상한이 없어 경매 도중에 만료될 수 있다
-    private static final long STREAM_TIMEOUT_MILLIS = Duration.ofMinutes(90).toMillis();
-
     private final RoomStreamService roomStreamService;
 
     private final Executor roomBroadcastExecutor;
@@ -43,16 +40,20 @@ public class RoomStreamController implements RoomStreamApi {
 
     private final JsonMapper jsonMapper;
 
+    private final long streamTimeoutMillis;
+
     // 롬복 생성자를 안 쓰는 것은 한정자 때문이다, 주기 작업 스케줄러 다섯도 Executor 라 타입만으로는 후보가 여섯이다
     // 목록 자리와 타입이 같아 한정자로 고른다
     public RoomStreamController(RoomStreamService roomStreamService,
                                 @Qualifier("roomBroadcastExecutor") Executor roomBroadcastExecutor,
                                 @Qualifier("roomStreamAdmission") StreamAdmission roomStreamAdmission,
-                                JsonMapper jsonMapper) {
+                                JsonMapper jsonMapper,
+                                @Value("${race.room.stream-timeout}") Duration streamTimeout) {
         this.roomStreamService = roomStreamService;
         this.roomBroadcastExecutor = roomBroadcastExecutor;
         this.roomStreamAdmission = roomStreamAdmission;
         this.jsonMapper = jsonMapper;
+        this.streamTimeoutMillis = streamTimeout.toMillis();
     }
 
     @Override
@@ -109,7 +110,7 @@ public class RoomStreamController implements RoomStreamApi {
     private AsyncContext openAsync(HttpServletRequest request, long auctionId,
                                    NonBlockingRoomSubscription subscription, Runnable unsubscribe) {
         AsyncContext async = request.startAsync();
-        async.setTimeout(STREAM_TIMEOUT_MILLIS);
+        async.setTimeout(streamTimeoutMillis);
         async.addListener(new AsyncListener() {
             @Override
             public void onComplete(AsyncEvent event) {
