@@ -58,23 +58,40 @@ class NonBlockingRoomSubscription implements RoomSubscription, WriteListener {
     private volatile Runnable onEnded = () -> {
     };
 
+    // 끝남 확인 직후 끼어들기를 테스트가 만든다
+    private final Runnable afterAttachCheck;
+
+    // 끝남 확인과 손잡이 적기 사이에 끝내기가 끼면 끊을 응답이 없다
+    private final Object lifecycle = new Object();
+
     NonBlockingRoomSubscription(long auctionId, long viewerId, Executor workers, JsonMapper jsonMapper) {
+        this(auctionId, viewerId, workers, jsonMapper, () -> {
+        });
+    }
+
+    NonBlockingRoomSubscription(long auctionId, long viewerId, Executor workers, JsonMapper jsonMapper,
+                                Runnable afterAttachCheck) {
         this.auctionId = auctionId;
         this.viewerId = viewerId;
         this.workers = workers;
         this.jsonMapper = jsonMapper;
+        this.afterAttachCheck = afterAttachCheck;
     }
 
     void attach(ServletOutputStream out, Runnable completeResponse, Runnable abortResponse) {
-        if (completed.get()) {
-            completeResponse.run();
-            return;
-        }
+        synchronized (lifecycle) {
+            if (completed.get()) {
+                completeResponse.run();
+                return;
+            }
 
-        this.out = out;
-        this.completeResponse = completeResponse;
-        this.abortResponse = abortResponse;
-        out.setWriteListener(this);
+            afterAttachCheck.run();
+
+            this.out = out;
+            this.completeResponse = completeResponse;
+            this.abortResponse = abortResponse;
+            out.setWriteListener(this);
+        }
     }
 
     void onEnded(Runnable onEnded) {
@@ -261,18 +278,20 @@ class NonBlockingRoomSubscription implements RoomSubscription, WriteListener {
     private void complete() {
         alive = false;
 
-        if (!completed.compareAndSet(false, true)) {
-            return;
-        }
+        synchronized (lifecycle) {
+            if (!completed.compareAndSet(false, true)) {
+                return;
+            }
 
-        Runnable response = completeResponse;
+            Runnable response = completeResponse;
 
-        if (response != null) {
-            try {
-                response.run();
-            } catch (RuntimeException e) {
-                // 이미 회수된 응답, 원하던 상태
-                log.debug("경매방 연결을 끝내는 중 이미 닫혀 있었다, 경매 {}", auctionId, e);
+            if (response != null) {
+                try {
+                    response.run();
+                } catch (RuntimeException e) {
+                    // 이미 회수된 응답, 원하던 상태
+                    log.debug("경매방 연결을 끝내는 중 이미 닫혀 있었다, 경매 {}", auctionId, e);
+                }
             }
         }
 
