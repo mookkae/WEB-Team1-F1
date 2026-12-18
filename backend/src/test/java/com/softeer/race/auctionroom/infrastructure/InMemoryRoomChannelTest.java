@@ -18,12 +18,13 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.atomic.AtomicReference;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.entry;
 
-// 구독은 창 하나에 하나지만 한 사람이 창을 여럿 연다, 세는 단위는 창이 아니라 사람이다
-// 채널은 현황 내용을 보지 않고 나르기만 한다
+// 세는 단위는 창이 아니라 사람
+// 채널은 현황을 나르기만 함
 class InMemoryRoomChannelTest {
 
     private static final long AUCTION = 1L;
@@ -31,7 +32,7 @@ class InMemoryRoomChannelTest {
 
     private static final long VIEWER = 7L;
 
-    // 창이 좁아 한 번으로는 못 잡는다, 반복 횟수가 곧 검출력이다
+    // 창이 좁아 반복 횟수가 곧 검출력
     private static final int RACE_ROUNDS = 10_000;
 
     private final InMemoryRoomChannel channel = new InMemoryRoomChannel();
@@ -61,8 +62,7 @@ class InMemoryRoomChannelTest {
     @Test
     @DisplayName("사람은 마지막 창이 닫힐 때 빠진다")
     void viewerLeavesOnlyWhenLastWindowCloses() {
-        // 창이 셋이어야 한다, 둘이면 하나를 닫았을 때 남은 구독 수와 사람 수가 똑같이 1 이라
-        // 구독을 세는 구현과 사람을 세는 구현이 같은 답을 내고 이 테스트가 둘을 못 가른다
+        // 창이 셋이어야 함, 둘이면 구독 수와 사람 수가 같아 못 가름
         FakeSubscription first = new FakeSubscription(VIEWER);
         FakeSubscription second = new FakeSubscription(VIEWER);
         FakeSubscription third = new FakeSubscription(VIEWER);
@@ -107,7 +107,7 @@ class InMemoryRoomChannelTest {
         channel.subscribe(AUCTION, new FakeSubscription(VIEWER));
         channel.subscribe(AUCTION, new FakeSubscription(VIEWER));
 
-        // 방별 집계를 구독 수로 짜면 여기서만 깨진다, 사람 단위 집계를 실제로 나눠 쓰는지 본다
+        // 구독 수로 세면 여기서만 깨짐
         assertThat(channel.viewerCountByRoom()).containsExactly(entry(AUCTION, 1));
     }
 
@@ -293,7 +293,7 @@ class InMemoryRoomChannelTest {
 
         channel.closeRoom(AUCTION);
 
-        // 마감 현황을 버리면 결과 화면의 근거가 사라진다
+        // 마감 현황을 버리면 결과 화면 근거가 사라짐
         assertThat(subscription.closedByServer).isTrue();
         assertThat(subscription.closedNow).isFalse();
     }
@@ -308,10 +308,26 @@ class InMemoryRoomChannelTest {
 
         channel.closeAll();
 
-        // 앱이 내려갈 때다, 밀린 것을 기다리면 안 읽는 구독이 우아한 종료를 붙잡는다
+        // 기다리면 안 읽는 구독이 우아한 종료를 붙잡음
         assertThat(here.closedNow).isTrue();
         assertThat(there.closedNow).isTrue();
         assertThat(channel.subscribedRooms()).isEmpty();
+    }
+
+    @Test
+    @DisplayName("끝남 해제가 온 구독은 전부 끊을 때 다시 부르지 않는다")
+    void closeAllSkipsSubscriptionAlreadyEnded() {
+        // given : 방을 닫자 바로 끝나 해제가 옴
+        AtomicReference<FakeSubscription> ended = new AtomicReference<>();
+        ended.set(new FakeSubscription(() -> channel.unsubscribe(AUCTION, ended.get())));
+        channel.subscribe(AUCTION, ended.get());
+        channel.closeRoom(AUCTION);
+
+        // when
+        channel.closeAll();
+
+        // then : 해제가 안 빼면 닫는 중이 계속 자람
+        assertThat(ended.get().closedNow).isFalse();
     }
 
     @Test
@@ -330,7 +346,7 @@ class InMemoryRoomChannelTest {
     @Test
     @DisplayName("아무도 없는 방을 끊어도 터지지 않는다")
     void closingEmptyRoomIsSafe() {
-        // 주기 작업이 방 목록을 받아 든 사이 마지막 사람이 나갈 수 있다
+        // 목록을 받아 든 사이 마지막 사람이 나갈 수 있음
         channel.closeRoom(AUCTION);
 
         assertThat(channel.viewerCount(AUCTION)).isZero();
@@ -339,7 +355,7 @@ class InMemoryRoomChannelTest {
     @Test
     @DisplayName("해제는 실제로 뺐을 때만 뺐다고 답한다")
     void unsubscribeTellsWhetherItRemoved() {
-        // 걷어내기가 먼저 빼 간 뒤에 해제 콜백이 돌아오므로, 호출자는 자기가 뺀 것인지 알아야 한다
+        // 걷어내기가 먼저 빼므로 해제는 자기가 뺐는지 답함
         FakeSubscription leaving = new FakeSubscription();
         channel.subscribe(AUCTION, leaving);
 
@@ -367,7 +383,7 @@ class InMemoryRoomChannelTest {
     @Test
     @DisplayName("전송에 실패해 걷어낸 구독은 연결도 끝낸다")
     void discardedSubscriberIsAlsoEnded() {
-        // 명부에서 빼기만 하면 그 응답은 아무도 끝내지 않아 만료까지 산다
+        // 명부에서만 빼면 응답이 만료까지 삶
         FakeSubscription broken = new FakeSubscription();
         broken.disconnect();
         channel.subscribe(AUCTION, broken);
@@ -392,8 +408,7 @@ class InMemoryRoomChannelTest {
     @Test
     @DisplayName("끊는 도중 되돌아온 해제 콜백에는 방이 이미 비어 있다")
     void roomIsAlreadyEmptyWhenReleaseCallbackReturns() {
-        // 연결 하나가 끝나면 해제 콜백이 돌아와 남은 접속자 수를 다시 읽는다
-        // 그때 방이 안 비어 있으면 한 명 끊을 때마다 조회와 방송이 한 번씩 돈다
+        // 방이 안 비면 한 명 끊을 때마다 조회와 방송이 돎
         List<Integer> seenWhileCutting = new ArrayList<>();
         Runnable callback = () -> seenWhileCutting.add(channel.viewerCount(AUCTION));
         channel.subscribe(AUCTION, new FakeSubscription(callback));
@@ -429,7 +444,7 @@ class InMemoryRoomChannelTest {
                 FakeSubscription arriving = new FakeSubscription();
                 channel.subscribe(AUCTION, leaving);
 
-                // 마지막 해제와 새 등록을 같은 순간에 풀어 준다
+                // 마지막 해제와 새 등록을 같은 순간에
                 CyclicBarrier gate = new CyclicBarrier(2);
                 Future<?> departure = pool.submit(() -> {
                     await(gate);
@@ -442,7 +457,7 @@ class InMemoryRoomChannelTest {
                 departure.get();
                 arrival.get();
 
-                // 들어온 쪽은 남아 있어야 한다, 0이면 맵에서 떨어져 나간 집합에 들어간 것이다
+                // 0이면 떨어져 나간 집합에 들어간 것
                 if (channel.viewerCount(AUCTION) == 0) {
                     lost++;
                 }
@@ -463,29 +478,29 @@ class InMemoryRoomChannelTest {
         }
     }
 
-    // 채널은 현황을 나르기만 하고 안을 들여다보지 않으므로, 같은 객체가 갔는지만 확인하면 된다
+    // 채널은 안을 안 보므로 같은 객체만 확인
     private static RoomState liveState() {
         return liveState(0);
     }
 
-    // 낡음을 가리는 것이 현재가이므로 그 값을 정할 수 있어야 한다
+    // 낡음은 현재가로 가림
     private static RoomState liveState(long currentPrice) {
         return new RoomState(
                 AUCTION, RoomPhase.LIVE, currentPrice,
                 null, null, new BidCounts(0, 0), null, List.of());
     }
 
-    // 닫힌 구독을 흉내내려면 열림 여부를 정할 수 있어야 한다
+    // 열림 여부를 정해 닫힌 구독을 흉내냄
     private static final class FakeSubscription implements RoomSubscription {
 
-        // 사람을 안 정하면 매번 다른 사람이다, 손으로 지정한 사람과 겹치지 않게 큰 값에서 시작한다
+        // 안 정하면 매번 다른 사람, 지정 값과 안 겹치게 큰 값부터
         private static final AtomicLong VIEWER_SERIAL = new AtomicLong(1_000L);
 
         private final List<RoomState> received = new ArrayList<>();
 
         private final long viewerId;
 
-        // 실제 연결은 끝나는 순간 해제 콜백이 되돌아온다, 그 되돌아옴을 이 자리에 심는다
+        // 실제 연결은 끝날 때 해제 콜백이 돌아옴
         private final Runnable onClose;
 
         private boolean open = true;
@@ -517,19 +532,19 @@ class InMemoryRoomChannelTest {
             return viewerId;
         }
 
-        // 알리지 않고 사라진 상대, 서버가 끝낸 것과 구분한다
+        // 알리지 않고 사라진 상대(서버가 끝낸 것과 구분)
         void disconnect() {
             open = false;
         }
 
-        // 실제 SSE 연결은 상대가 끊어도 써 보기 전까지는 살아 있는 것으로 보인다
+        // SSE는 써 보기 전엔 끊김이 안 보임
         void closeOnPing() {
             closeOnPing = true;
         }
 
         @Override
         public void send(RoomMessage message) {
-            // 진짜 구독은 널을 받으면 사서함에서 터진다, 페이크가 더 관대하면 널을 보내는 실수를 여기서 못 잡는다
+            // 진짜 구독은 널에 터짐, 페이크도 같이 엄격하게
             Objects.requireNonNull(message, "보낼 것이 없으면 send 를 부르지 않는다");
 
             if (!open) {
