@@ -20,8 +20,8 @@ import java.util.concurrent.Executor;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.atomic.AtomicBoolean;
 
-// 소켓 버퍼가 차면 기다리지 않고 돌아간다, 자리가 나면 컨테이너가 onWritePossible 로 다시 부른다
-// 한 구독에 쓰는 쪽은 사서함의 claimDrain 으로 하나만 둔다, 멈춘 동안에도 claim 을 쥐어 다른 일꾼이 끼지 않는다
+// 버퍼가 차면 안 기다리고 돌아감, 자리가 나면 onWritePossible
+// 쓰는 쪽은 claimDrain으로 하나, 멈춘 동안도 claim을 쥠
 @Slf4j
 class NonBlockingRoomSubscription implements RoomSubscription, WriteListener {
 
@@ -34,7 +34,7 @@ class NonBlockingRoomSubscription implements RoomSubscription, WriteListener {
     private final RoomMailbox mailbox = new RoomMailbox();
     private final Deque<SseFrame> backlog = new ArrayDeque<>();
 
-    // isReady 를 묻기 전에 세운다, 거짓을 받은 직후 컨테이너가 onWritePossible 을 불러도 이것을 보고 이어 쓴다
+    // isReady 전에 세움, 곧바로 온 onWritePossible도 이어 쓰게
     private final AtomicBoolean parked = new AtomicBoolean();
 
     private volatile ServletOutputStream out;
@@ -48,10 +48,10 @@ class NonBlockingRoomSubscription implements RoomSubscription, WriteListener {
     private volatile boolean alive = true;
     private volatile boolean closing;
 
-    // 연결마다 한 번이면 브라우저가 기억한다, 쓰는 쪽이 하나라 동기화가 필요 없다
+    // 연결마다 한 번이면 브라우저가 기억, 쓰는 쪽이 하나라 동기화 불필요
     private boolean retryAdvertised;
 
-    // backlog 의 마지막 프레임 뒤에 끝내야 한다
+    // backlog 마지막 프레임 뒤에 끝냄
     private boolean completeAfterBacklog;
     private final AtomicBoolean completed = new AtomicBoolean();
 
@@ -105,7 +105,7 @@ class NonBlockingRoomSubscription implements RoomSubscription, WriteListener {
     public void close() {
         closing = true;
 
-        // 붙기 전이면 보낼 프레임이 없다, 기다리면 응답이 만료까지 열린 채 남는다
+        // 붙기 전이면 보낼 것 없음, 기다리면 만료까지 열림
         if (out == null) {
             complete();
             return;
@@ -115,13 +115,13 @@ class NonBlockingRoomSubscription implements RoomSubscription, WriteListener {
         startDrain();
     }
 
-    // 멈춘 구독만 고르면 판정 뒤에 멈추는 구독이 샌다
-    @Override
-    public void closeNow() {
+    // 기다리면 안 읽는 손님이 종료를 붙잡음, 버린 것은 다시 붙을 때 첫 카드가 채움
+    // 멈춘 것만 고르면 판정 뒤 멈춘 구독이 샘
+    void closeNow() {
         closing = true;
         alive = false;
 
-        // 끝난 응답은 컨테이너가 다른 요청에 다시 쓴다
+        // 끝난 응답은 컨테이너가 다른 요청에 재사용
         if (completed.get()) {
             return;
         }
@@ -170,7 +170,7 @@ class NonBlockingRoomSubscription implements RoomSubscription, WriteListener {
         try {
             workers.execute(this::drain);
         } catch (RejectedExecutionException e) {
-            // 쓰기가 기다리지 않으므로 부른 자리에서 해도 그 스레드가 묶이지 않는다
+            // 쓰기가 안 기다려 부른 자리에서 해도 안 묶임
             drain();
         }
     }
@@ -208,12 +208,12 @@ class NonBlockingRoomSubscription implements RoomSubscription, WriteListener {
             log.debug("경매방 논블로킹 쓰기 실패, 경매 {}", auctionId, e);
             alive = false;
             backlog.clear();
-            // claim 은 놓지 않는다, 끝난 구독이라 더 쓸 일이 없다
+            // 끝난 구독이라 claim을 안 놓음
             complete();
         }
     }
 
-    // 자리가 없어 멈췄으면 참, claim 을 쥔 채 onWritePossible 을 기다린다
+    // 자리 없어 멈췄으면 참, claim을 쥔 채 onWritePossible 대기
     private boolean parkedOnBacklog() throws IOException {
         while (!backlog.isEmpty()) {
             if (parkIfFull()) {
@@ -234,7 +234,7 @@ class NonBlockingRoomSubscription implements RoomSubscription, WriteListener {
         out.flush();
 
         if (completeAfterBacklog) {
-            // 마지막 프레임이 아직 버퍼에 있으면 자리가 난 뒤에 끝낸다, 표시는 쥔 채로 멈춘다
+            // 마지막 프레임이 버퍼에 있으면 자리가 난 뒤 끝냄
             if (parkIfFull()) {
                 return true;
             }
@@ -271,7 +271,7 @@ class NonBlockingRoomSubscription implements RoomSubscription, WriteListener {
             try {
                 response.run();
             } catch (RuntimeException e) {
-                // 컨테이너가 이미 회수한 응답이다, 원하던 상태는 되어 있다
+                // 이미 회수된 응답, 원하던 상태
                 log.debug("경매방 연결을 끝내는 중 이미 닫혀 있었다, 경매 {}", auctionId, e);
             }
         }
@@ -279,7 +279,7 @@ class NonBlockingRoomSubscription implements RoomSubscription, WriteListener {
         onEnded.run();
     }
 
-    // 현황에 이름을 붙이면 기본 이벤트로 받던 화면이 멈춘다
+    // 현황에 이름을 붙이면 기본 이벤트로 받던 화면이 멈춤
     private SseFrame frame(RoomMessage message) {
         SseFrame frame = switch (message) {
             case RoomState state -> SseFrame.data(jsonMapper.writeValueAsString(RoomStateResponse.from(state)));

@@ -18,7 +18,6 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.atomic.AtomicLong;
-import java.util.concurrent.atomic.AtomicReference;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.entry;
@@ -286,51 +285,6 @@ class InMemoryRoomChannelTest {
     }
 
     @Test
-    @DisplayName("방을 끊을 때는 밀린 것을 버리지 않는다")
-    void closeRoomUsesOrdinaryClose() {
-        FakeSubscription subscription = new FakeSubscription();
-        channel.subscribe(AUCTION, subscription);
-
-        channel.closeRoom(AUCTION);
-
-        // 마감 현황을 버리면 결과 화면 근거가 사라짐
-        assertThat(subscription.closedByServer).isTrue();
-        assertThat(subscription.closedNow).isFalse();
-    }
-
-    @Test
-    @DisplayName("전부 끊으면 열려 있던 방들의 구독이 모두 기다리지 않고 끝난다")
-    void closeAllEndsEveryRoomWithoutWaiting() {
-        FakeSubscription here = new FakeSubscription();
-        FakeSubscription there = new FakeSubscription();
-        channel.subscribe(AUCTION, here);
-        channel.subscribe(OTHER_AUCTION, there);
-
-        channel.closeAll();
-
-        // 기다리면 안 읽는 구독이 우아한 종료를 붙잡음
-        assertThat(here.closedNow).isTrue();
-        assertThat(there.closedNow).isTrue();
-        assertThat(channel.subscribedRooms()).isEmpty();
-    }
-
-    @Test
-    @DisplayName("끝남 해제가 온 구독은 전부 끊을 때 다시 부르지 않는다")
-    void closeAllSkipsSubscriptionAlreadyEnded() {
-        // given : 방을 닫자 바로 끝나 해제가 옴
-        AtomicReference<FakeSubscription> ended = new AtomicReference<>();
-        ended.set(new FakeSubscription(() -> channel.unsubscribe(AUCTION, ended.get())));
-        channel.subscribe(AUCTION, ended.get());
-        channel.closeRoom(AUCTION);
-
-        // when
-        channel.closeAll();
-
-        // then : 해제가 안 빼면 닫는 중이 계속 자람
-        assertThat(ended.get().closedNow).isFalse();
-    }
-
-    @Test
     @DisplayName("다른 방의 구독은 끊지 않는다")
     void closeRoomLeavesOtherRooms() {
         FakeSubscription other = new FakeSubscription();
@@ -506,7 +460,6 @@ class InMemoryRoomChannelTest {
         private boolean open = true;
         private boolean closeOnPing;
         private boolean closedByServer;
-        private boolean closedNow;
 
         FakeSubscription() {
             this(VIEWER_SERIAL.incrementAndGet(), () -> {
@@ -565,13 +518,6 @@ class InMemoryRoomChannelTest {
         @Override
         public void close() {
             closedByServer = true;
-            open = false;
-            onClose.run();
-        }
-
-        @Override
-        public void closeNow() {
-            closedNow = true;
             open = false;
             onClose.run();
         }

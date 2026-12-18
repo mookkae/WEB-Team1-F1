@@ -44,6 +44,7 @@ race:
     ended-room-close-interval-seconds: 5
     broadcast-workers: 2
     stream-seats: 300
+    stream-timeout: 90m
   list:
     # 운영 설정과 같게 둔다
     broadcast-core-workers: 32

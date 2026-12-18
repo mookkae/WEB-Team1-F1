@@ -89,6 +89,8 @@ race:
     broadcast-workers: 2
     # 경매방 스트림 상한, 피크 동시 접속 약 285명 기준
     stream-seats: 300
+    # 방 30분 + 경매 20분 + 연장, 연장 상한이 없어 경매 중 만료 가능
+    stream-timeout: 90m
   list:
     # 목록은 기다리는 쓰기라 일꾼 상한이 곧 목록 스트림 상한이다, 피크 동시 접속 약 285명 기준
     broadcast-core-workers: 32

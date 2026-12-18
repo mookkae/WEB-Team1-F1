@@ -12,6 +12,7 @@ import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -31,10 +32,6 @@ import java.util.concurrent.atomic.AtomicBoolean;
 @RequestMapping("/api/auctions")
 public class RoomStreamController implements RoomStreamApi {
 
-    // 보통 경매는 이 안에 끝난다(방 30분 + 경매 20분 + 연장)
-    // 연장 상한이 없어 경매 도중에 만료될 수 있다
-    private static final long STREAM_TIMEOUT_MILLIS = Duration.ofMinutes(90).toMillis();
-
     private final RoomStreamService roomStreamService;
 
     private final Executor roomBroadcastExecutor;
@@ -43,16 +40,23 @@ public class RoomStreamController implements RoomStreamApi {
 
     private final JsonMapper jsonMapper;
 
-    // 롬복 생성자를 안 쓰는 것은 한정자 때문이다, 주기 작업 스케줄러 다섯도 Executor 라 타입만으로는 후보가 여섯이다
-    // 목록 자리와 타입이 같아 한정자로 고른다
+    private final long streamTimeoutMillis;
+
+    private final RoomStreamShutdown roomStreamShutdown;
+
+    // 같은 타입 빈이 여럿이라 한정자 때문에 롬복 생성자 안 씀
     public RoomStreamController(RoomStreamService roomStreamService,
                                 @Qualifier("roomBroadcastExecutor") Executor roomBroadcastExecutor,
                                 @Qualifier("roomStreamAdmission") StreamAdmission roomStreamAdmission,
-                                JsonMapper jsonMapper) {
+                                JsonMapper jsonMapper,
+                                @Value("${race.room.stream-timeout}") Duration streamTimeout,
+                                RoomStreamShutdown roomStreamShutdown) {
         this.roomStreamService = roomStreamService;
         this.roomBroadcastExecutor = roomBroadcastExecutor;
         this.roomStreamAdmission = roomStreamAdmission;
         this.jsonMapper = jsonMapper;
+        this.streamTimeoutMillis = streamTimeout.toMillis();
+        this.roomStreamShutdown = roomStreamShutdown;
     }
 
     @Override
@@ -60,8 +64,7 @@ public class RoomStreamController implements RoomStreamApi {
     public void stream(
             @PathVariable("auctionId") long auctionId,
 
-            // AuthInterceptor 가 인증 요구를 이 파라미터의 유무로만 판정하므로 로그인을 요구하는
-            // 유일한 선언 수단이다, 값을 안 쓰게 바뀌더라도 지우면 구독이 조용히 비로그인에 열린다
+            // AuthInterceptor는 이 파라미터로 로그인 판정, 지우면 비로그인에 열림
             @LoginUser AuthenticatedUser authenticatedUser,
             HttpServletRequest request,
             HttpServletResponse response) throws IOException {
@@ -71,7 +74,7 @@ public class RoomStreamController implements RoomStreamApi {
 
         if (!roomStreamAdmission.tryEnter()) {
             log.debug("경매방 스트림 자리가 다 차 혼잡을 보낸다, 경매 {}", auctionId);
-            // 응답 전 한 번 쓰는 짧은 프레임이라 블로킹으로 써도 묶이지 않는다
+            // 응답 전 짧은 한 번이라 블로킹이어도 안 묶임
             response.getOutputStream().write(SseFrame.busy(StreamAdmission.RECONNECT_MILLIS).bytes());
             response.flushBuffer();
             return;
@@ -80,11 +83,11 @@ public class RoomStreamController implements RoomStreamApi {
         NonBlockingRoomSubscription subscription = new NonBlockingRoomSubscription(
                 auctionId, authenticatedUser.id(), roomBroadcastExecutor, jsonMapper);
 
-        // 끝남 알림과 컨테이너 콜백이 잇달아 와서 해제가 두 번 불린다
+        // 끝남 알림과 컨테이너 콜백이 둘 다 해제를 부름
         AtomicBoolean unsubscribed = new AtomicBoolean();
         Runnable unsubscribe = () -> {
             if (unsubscribed.compareAndSet(false, true)) {
-                // 콜백은 요청 스레드가 아니다, 주입받은 빈으로 불러야 트랜잭션 프록시를 탄다
+                // 콜백 스레드라 주입 빈으로 불러야 트랜잭션 프록시를 탐
                 try {
                     roomStreamService.unsubscribe(auctionId, subscription);
                 } finally {
@@ -94,10 +97,14 @@ public class RoomStreamController implements RoomStreamApi {
         };
         subscription.onEnded(unsubscribe);
 
-        // 구독이 거절되면 비동기를 열기 전이라 평소 오류 응답으로 나간다
+        // 붙기 전 정지도 덮게 만들 때 적음
+        roomStreamShutdown.opened(subscription);
+
+        // 거절은 비동기 전이라 평소 오류 응답
         try {
             roomStreamService.subscribe(auctionId, subscription);
         } catch (RuntimeException e) {
+            roomStreamShutdown.closed(subscription);
             unsubscribe.run();
             throw e;
         }
@@ -109,10 +116,12 @@ public class RoomStreamController implements RoomStreamApi {
     private AsyncContext openAsync(HttpServletRequest request, long auctionId,
                                    NonBlockingRoomSubscription subscription, Runnable unsubscribe) {
         AsyncContext async = request.startAsync();
-        async.setTimeout(STREAM_TIMEOUT_MILLIS);
+        async.setTimeout(streamTimeoutMillis);
         async.addListener(new AsyncListener() {
             @Override
             public void onComplete(AsyncEvent event) {
+                // 실제 끝남에만 지움, 만료 해제 뒤에도 응답은 남음
+                roomStreamShutdown.closed(subscription);
                 unsubscribe.run();
             }
 
@@ -125,11 +134,11 @@ public class RoomStreamController implements RoomStreamApi {
 
             @Override
             public void onError(AsyncEvent event) {
-                // 클라이언트 정상 종료도 여기로 오므로 경고면 소음이 된다
+                // 클라이언트 정상 종료도 여기로 옴, 경고면 소음
                 log.debug("경매방 현황 연결 오류, 경매 {}", auctionId, event.getThrowable());
                 unsubscribe.run();
 
-                // 끝내지 않으면 컨테이너가 오류 페이지를 블로킹으로 써 요청 스레드가 묶인다
+                // 안 끝내면 컨테이너가 오류 페이지를 블로킹으로 써 요청 스레드가 묶임
                 try {
                     event.getAsyncContext().complete();
                 } catch (RuntimeException e) {

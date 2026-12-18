@@ -14,7 +14,6 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
-import java.util.function.Consumer;
 
 @Component
 public class InMemoryRoomChannel implements RoomChannel {
@@ -27,9 +26,6 @@ public class InMemoryRoomChannel implements RoomChannel {
 
     // 방송이 구독을 걷어낸 방, 줄어든 수는 청소가 보냄
     private final Set<Long> discardedByBroadcast = ConcurrentHashMap.newKeySet();
-
-    // 방 닫기 뒤 아직 안 끝난 구독, 내려갈 때 함께 끝냄
-    private final Set<RoomSubscription> closingSubscriptions = ConcurrentHashMap.newKeySet();
 
     @Override
     public void subscribe(long auctionId, RoomSubscription subscription) {
@@ -44,9 +40,6 @@ public class InMemoryRoomChannel implements RoomChannel {
 
     @Override
     public boolean unsubscribe(long auctionId, RoomSubscription subscription) {
-        // 답은 명부 기준, 닫는 중까지 세면 사람 수 방송 중복
-        closingSubscriptions.remove(subscription);
-
         return remove(auctionId, Set.of(subscription));
     }
 
@@ -156,33 +149,16 @@ public class InMemoryRoomChannel implements RoomChannel {
         return Set.copyOf(subscriptionsByRoom.keySet());
     }
 
-    // 밖에서 돌면 새로 생긴 방을 놓침
-    @Override
-    public void closeAll() {
-        subscribedRooms().forEach(auctionId -> endRoom(auctionId, RoomSubscription::closeNow));
-        closingSubscriptions.forEach(RoomSubscription::closeNow);
-    }
-
+    // 명부 먼저 비움, 해제 콜백이 갱신을 돌리지 않게
     @Override
     public void closeRoom(long auctionId) {
-        endRoom(auctionId, this::closeAndRemember);
-    }
-
-    // 먼저 기억, 해제가 먼저 와도 빠지게
-    private void closeAndRemember(RoomSubscription subscription) {
-        closingSubscriptions.add(subscription);
-        subscription.close();
-    }
-
-    // 명부 먼저 비움, 해제 콜백이 갱신을 돌리지 않게
-    private void endRoom(long auctionId, Consumer<RoomSubscription> end) {
         Set<RoomSubscription> subscriptions = subscriptionsByRoom.remove(auctionId);
 
         if (subscriptions == null) {
             return;
         }
 
-        subscriptions.forEach(end);
+        subscriptions.forEach(RoomSubscription::close);
     }
 
     // 명부에서만 빼면 응답이 만료까지 삶
