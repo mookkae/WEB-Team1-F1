@@ -20,6 +20,7 @@ import java.util.ArrayList;
 import java.util.Deque;
 import java.util.List;
 import java.util.concurrent.Executor;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -135,9 +136,44 @@ class NonBlockingRoomSubscriptionTest {
         subscription.close();
         subscription.attach(output, output::complete, output::abort);
 
-        // then : 붙자마자 끝낸다, 안 그러면 응답이 만료(90분)까지 열린 채 남는다
+        // then : 붙자마자 끝낸다, 안 그러면 응답이 만료까지 열린 채 남는다
         assertThat(ended).containsExactly("ended");
         assertThat(output.completedCount()).isOne();
+    }
+
+    @Test
+    @DisplayName("붙는 도중에 방이 닫혀도 응답을 끝내고 끝남을 알린다")
+    void closeDuringAttachStillEndsResponse() throws InterruptedException {
+        // given : 끝남 확인 직후 다른 스레드가 방을 닫는다
+        FakeOutput output = new FakeOutput();
+        AtomicReference<NonBlockingRoomSubscription> self = new AtomicReference<>();
+        AtomicReference<Thread> closer = new AtomicReference<>();
+        NonBlockingRoomSubscription subscription = new NonBlockingRoomSubscription(AUCTION, VIEWER, DIRECT, JSON, () -> {
+            Thread thread = new Thread(() -> self.get().close());
+            closer.set(thread);
+            thread.start();
+            awaitBlockedOrDone(thread);
+        });
+        self.set(subscription);
+        List<String> ended = new ArrayList<>();
+        subscription.onEnded(() -> ended.add("ended"));
+
+        // when
+        subscription.attach(output, output::complete, output::abort);
+        closer.get().join(1_000L);
+
+        // then : 안 끝내면 응답이 만료까지 빈 채 열려 남고 내려갈 때 우아한 종료가 기다린다
+        assertThat(output.completedCount()).isOne();
+        assertThat(ended).containsExactly("ended");
+    }
+
+    // 닫는 스레드가 잠금에서 기다리거나 끝날 때까지, 그 전에 붙기를 이으면 겹침이 안 생긴다
+    private static void awaitBlockedOrDone(Thread thread) {
+        long deadline = System.nanoTime() + 1_000_000_000L;
+
+        while (thread.isAlive() && thread.getState() != Thread.State.BLOCKED && System.nanoTime() < deadline) {
+            Thread.onSpinWait();
+        }
     }
 
     @Test
