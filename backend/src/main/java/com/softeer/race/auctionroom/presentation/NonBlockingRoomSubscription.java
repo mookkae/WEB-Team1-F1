@@ -11,6 +11,7 @@ import com.softeer.race.common.presentation.StreamAdmission;
 import jakarta.servlet.ServletOutputStream;
 import jakarta.servlet.WriteListener;
 import lombok.extern.slf4j.Slf4j;
+import tools.jackson.core.JacksonException;
 import tools.jackson.databind.json.JsonMapper;
 
 import java.io.IOException;
@@ -221,13 +222,21 @@ class NonBlockingRoomSubscription implements RoomSubscription, WriteListener {
 
                 more = mailbox.renewDrain();
             }
+        } catch (JacksonException e) {
+            // 방 전원이 같은 현황에서 끊긴다, 끊김과 섞이면 서버 결함이 안 보인다
+            log.warn("경매방 현황을 JSON으로 바꾸지 못했다, 경매 {}", auctionId, e);
+            endOnFailure();
         } catch (IOException | RuntimeException e) {
             log.debug("경매방 논블로킹 쓰기 실패, 경매 {}", auctionId, e);
-            alive = false;
-            backlog.clear();
-            // 끝난 구독이라 claim을 안 놓음
-            complete();
+            endOnFailure();
         }
+    }
+
+    // 끝난 구독이라 claim을 안 놓음
+    private void endOnFailure() {
+        alive = false;
+        backlog.clear();
+        complete();
     }
 
     // 자리 없어 멈췄으면 참, claim을 쥔 채 onWritePossible 대기

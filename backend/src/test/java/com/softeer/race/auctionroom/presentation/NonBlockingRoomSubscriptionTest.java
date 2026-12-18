@@ -3,12 +3,22 @@ package com.softeer.race.auctionroom.presentation;
 import com.softeer.race.auctionroom.application.RoomState;
 import com.softeer.race.auctionroom.domain.BidCounts;
 import com.softeer.race.auctionroom.domain.RoomPhase;
+import com.softeer.race.auctionroom.presentation.response.RoomStateResponse;
 import jakarta.servlet.ServletOutputStream;
 import jakarta.servlet.WriteListener;
 import org.jspecify.annotations.NullMarked;
+import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
+import tools.jackson.core.JsonGenerator;
+import tools.jackson.databind.DatabindException;
+import tools.jackson.databind.SerializationContext;
+import tools.jackson.databind.ValueSerializer;
 import tools.jackson.databind.json.JsonMapper;
+import tools.jackson.databind.module.SimpleModule;
 
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
@@ -19,6 +29,7 @@ import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Deque;
 import java.util.List;
+import java.util.Objects;
 import java.util.concurrent.Executor;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.regex.Matcher;
@@ -121,6 +132,34 @@ class NonBlockingRoomSubscriptionTest {
         // then : 안 알리면 명부와 입장 자리가 그 연결을 계속 센다
         assertThat(ended).containsExactly("ended");
         assertThat(subscription.isOpen()).isFalse();
+    }
+
+    @Test
+    @ExtendWith(OutputCaptureExtension.class)
+    @DisplayName("현황을 JSON으로 못 바꾸면 경고를 남기고 끝낸다")
+    void serializationFailureIsWarned(CapturedOutput log) {
+        // given : 현황을 JSON으로 못 바꾸는 매퍼
+        JsonMapper broken = JsonMapper.builder()
+                .addModule(new SimpleModule().addSerializer(RoomStateResponse.class, new ValueSerializer<>() {
+                    @Override
+                    public void serialize(RoomStateResponse value, JsonGenerator generator, SerializationContext context) {
+                        throw DatabindException.from(generator, "JSON으로 못 바꿈");
+                    }
+                }))
+                .build();
+        FakeOutput output = new FakeOutput();
+        NonBlockingRoomSubscription subscription = new NonBlockingRoomSubscription(AUCTION, VIEWER, DIRECT, broken);
+        subscription.attach(output, output::complete, output::abort);
+        output.becomeWritable();
+        List<String> ended = new ArrayList<>();
+        subscription.onEnded(() -> ended.add("ended"));
+
+        // when
+        subscription.send(stateAt(100));
+
+        // then : 방 전원이 같은 현황에서 끊기는데 조용하면 운영자가 서버 결함을 모른다
+        assertThat(log).contains("WARN").contains("경매방 현황을 JSON으로 바꾸지 못했다");
+        assertThat(ended).containsExactly("ended");
     }
 
     @Test
@@ -280,7 +319,7 @@ class NonBlockingRoomSubscriptionTest {
 
         private final ByteArrayOutputStream written = new ByteArrayOutputStream();
         private boolean ready = true;
-        private WriteListener listener;
+        private @Nullable WriteListener listener;
         private int completed;
         private int aborted;
 
@@ -322,14 +361,14 @@ class NonBlockingRoomSubscriptionTest {
             ready = true;
 
             try {
-                listener.onWritePossible();
+                Objects.requireNonNull(listener).onWritePossible();
             } catch (IOException e) {
                 throw new UncheckedIOException(e);
             }
         }
 
         void fail(Throwable cause) {
-            listener.onError(cause);
+            Objects.requireNonNull(listener).onError(cause);
         }
 
         void complete() {
