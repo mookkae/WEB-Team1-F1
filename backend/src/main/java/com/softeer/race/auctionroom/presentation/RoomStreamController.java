@@ -129,7 +129,13 @@ public class RoomStreamController implements RoomStreamApi {
             public void onTimeout(AsyncEvent event) {
                 subscription.close();
                 unsubscribe.run();
-                event.getAsyncContext().complete();
+
+                // 배달원이 먼저 끝낸 응답이면 거절됨, 원하던 상태
+                try {
+                    event.getAsyncContext().complete();
+                } catch (RuntimeException e) {
+                    log.debug("경매방 만료 뒤 끝내기 실패, 경매 {}", auctionId, e);
+                }
             }
 
             @Override
