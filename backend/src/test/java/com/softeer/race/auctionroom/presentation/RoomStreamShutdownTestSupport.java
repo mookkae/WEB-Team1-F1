@@ -8,6 +8,7 @@ import com.softeer.race.auctionroom.domain.RoomPhase;
 import com.softeer.race.auth.application.SessionService;
 import com.softeer.race.auth.presentation.support.SessionCookieFactory;
 import com.softeer.race.support.IntegrationTestSupport;
+import com.softeer.race.support.SseConnection;
 import com.softeer.race.user.domain.Role;
 import org.junit.jupiter.api.AfterEach;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -19,6 +20,7 @@ import java.io.IOException;
 import java.io.OutputStream;
 import java.net.InetSocketAddress;
 import java.net.Socket;
+import java.net.http.HttpClient;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.time.LocalDateTime;
@@ -63,6 +65,8 @@ abstract class RoomStreamShutdownTestSupport extends IntegrationTestSupport {
 
     private final List<Socket> unreadSockets = new ArrayList<>();
 
+    private final HttpClient client = HttpClient.newHttpClient();
+
     @AfterEach
     void closeUnreadSockets() throws IOException {
         for (Socket unread : unreadSockets) {
@@ -95,16 +99,6 @@ abstract class RoomStreamShutdownTestSupport extends IntegrationTestSupport {
         fill(auctionId);
     }
 
-    protected boolean awaitViewers(long auctionId, int expected, long waitMillis) throws InterruptedException {
-        Instant deadline = Instant.now().plusMillis(waitMillis);
-
-        while (roomChannel.viewerCount(auctionId) != expected && Instant.now().isBefore(deadline)) {
-            Thread.sleep(20L);
-        }
-
-        return roomChannel.viewerCount(auctionId) == expected;
-    }
-
     // 현재가를 올려야 낡았다고 안 버려짐
     private void fill(long auctionId) throws InterruptedException {
         Instant deadline = Instant.now().plusMillis(FILL_MILLIS);
@@ -124,6 +118,27 @@ abstract class RoomStreamShutdownTestSupport extends IntegrationTestSupport {
 
         return new RoomState(auctionId, RoomPhase.LIVE, price, NOW.plusMinutes(5), NOW,
                 new BidCounts(20, 1), null, recentBids);
+    }
+
+    // 회원 저장 중 UserSeeder 가 시계를 돌려 먼저 연 연결이 거절됨, 세션부터 다 만듦
+    protected List<SseConnection> openReading(long auctionId, int count) {
+        List<String> sessionTokens = IntStream.range(0, count)
+                .mapToObj(i -> sessionService.issue(users.user("읽는손님", Role.DEALER)))
+                .toList();
+
+        return sessionTokens.stream()
+                .map(sessionToken -> SseConnection.openRoom(client, port, auctionId, sessionToken))
+                .toList();
+    }
+
+    protected boolean awaitViewers(long auctionId, int expected, long waitMillis) throws InterruptedException {
+        Instant deadline = Instant.now().plusMillis(waitMillis);
+
+        while (roomChannel.viewerCount(auctionId) != expected && Instant.now().isBefore(deadline)) {
+            Thread.sleep(20L);
+        }
+
+        return roomChannel.viewerCount(auctionId) == expected;
     }
 
     // 정해 둔 시간 안에 안 끝나면 널이다
